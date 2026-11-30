@@ -60,6 +60,7 @@
       <a href="#" class="logo" id="logoLink">
         <img src="images/ziddi-founder-logo-dark.png" alt="Ziddi Founder Logo" style="height: 38px; width: auto; vertical-align: middle;">
       </a>
+
       <div class="nav-mobile-right">
         <button class="mobile-nav-toggle" id="mobileNavToggle" aria-label="Toggle navigation menu" aria-expanded="false">
           <span class="hamburger-bar"></span>
@@ -67,15 +68,28 @@
           <span class="hamburger-bar"></span>
         </button>
       </div>
+
       <nav class="nav-links" id="navLinks">
         <a href="#method" id="navMethod">Method</a>
-        <a href="#program" id="navProg">The Program</a>
+        <!-- The Program Dropdown -->
+        <div class="nav-dropdown-item">
+          <a href="#program" class="dropdown-trigger" id="navProg">The Program <span class="dropdown-arrow">▼</span></a>
+          <div class="nav-dropdown-menu">
+            <a href="before-the-trademark.pdf" target="_blank" rel="noopener noreferrer" class="dropdown-link highlight-ebook-link">📖 Before the Trademark (Free E-Book) ⚡</a>
+            <a href="#program" class="dropdown-link">🏛️ 12-Month Architecture Rebuild</a>
+            <a href="#advisory" class="dropdown-link">⚡ 90-Min Founder Advisory</a>
+            <a href="#method" class="dropdown-link">🔄 DMAIC Systems Method</a>
+            <a href="#quiz" class="dropdown-link accent-link">📋 Founder Readiness Check</a>
+          </div>
+        </div>
+        <!-- Founder Tools Dropdown -->
         <div class="nav-dropdown-item">
           <a href="javascript:void(0);" class="dropdown-trigger" id="navTools">Founder Tools <span class="dropdown-arrow">▼</span></a>
           <div class="nav-dropdown-menu">
             <a href="dmaic-tracker/index.html" class="dropdown-link">🎯 DMAIC Mastermind Tracker</a>
             <a href="label-generator/index.html" class="dropdown-link">📦 Thermal Label Generator</a>
             <a href="six-sigma-quiz/index.html" class="dropdown-link">⚡ Six Sigma Diagnostic</a>
+            <a href="spiritual-utility-platform/index.html" class="dropdown-link">🕉️ DharmMarg Platform (Panchang)</a>
           </div>
         </div>
         <a href="#listen" id="navListen">Read & Listen</a>

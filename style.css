@@ -307,11 +307,11 @@ header {
   position: absolute;
   top: 100%;
   left: 0;
-  min-width: 190px;
+  min-width: 210px;
   background: var(--panel-bg);
   border: 1px solid var(--border-bright);
-  border-radius: 4px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  border-radius: 6px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
   padding: 6px 0;
   opacity: 0;
   visibility: hidden;
@@ -324,6 +324,49 @@ header {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
+}
+
+/* Brand Name Dropdown in Top Header */
+.brand-dropdown-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.brand-dropdown-item .logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.brand-dropdown-arrow {
+  font-size: 0.62rem;
+  color: var(--accent-amber);
+  transition: transform 0.2s ease;
+  opacity: 0.85;
+}
+
+.brand-dropdown-item:hover .brand-dropdown-arrow {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+
+.brand-dropdown-menu {
+  min-width: 245px !important;
+  left: 0 !important;
+  top: calc(100% + 4px) !important;
+}
+
+.dropdown-header-tag {
+  padding: 6px 14px 4px 14px;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--accent-amber);
+  letter-spacing: 0.12em;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border-dim);
+  margin-bottom: 4px;
 }
 
 .dropdown-link {
@@ -344,6 +387,48 @@ header {
   background: var(--panel-bg-hover) !important;
   color: var(--text-main) !important;
   padding-left: 20px !important;
+}
+
+.dropdown-link.active-brand {
+  color: #FFF !important;
+  background: rgba(245, 158, 11, 0.12) !important;
+  font-weight: 600 !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand-item-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--accent-amber);
+  border-radius: 50%;
+  box-shadow: 0 0 8px var(--accent-amber);
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.brand-sub-badge {
+  font-size: 0.62rem;
+  color: var(--accent-amber);
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  padding: 1px 6px;
+  border-radius: 3px;
+  letter-spacing: 0.04em;
+}
+
+
+.dropdown-link.highlight-ebook-link {
+  color: var(--accent-amber) !important;
+  font-weight: 600 !important;
+  background: rgba(245, 158, 11, 0.08);
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.dropdown-link.highlight-ebook-link:hover {
+  background: var(--accent-amber-glow) !important;
+  color: #FFF !important;
 }
 
 .dropdown-link.accent-link {
@@ -2442,6 +2527,50 @@ footer {
 
   .nav-links a:last-of-type {
     border-bottom: none;
+  }
+
+  .nav-links .nav-dropdown-item {
+    width: 100%;
+    display: block;
+  }
+
+  .nav-links .nav-dropdown-item .dropdown-trigger {
+    width: 100%;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border-dim);
+    font-size: 0.88rem;
+    display: flex !important;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+
+  .nav-links .nav-dropdown-menu {
+    position: static;
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    box-shadow: none;
+    background: rgba(18, 26, 38, 0.7);
+    border: 1px solid var(--border-bright);
+    border-radius: 6px;
+    margin: 4px 0 12px 0;
+    width: 100%;
+    padding: 4px 0;
+    display: none;
+  }
+
+  .nav-links .nav-dropdown-item.is-open .nav-dropdown-menu {
+    display: block;
+  }
+
+  .nav-links .nav-dropdown-item.is-open .dropdown-arrow {
+    transform: rotate(180deg);
+  }
+
+  .nav-links .dropdown-link {
+    padding: 10px 16px !important;
+    font-size: 0.8rem !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   }
 
   .nav-cta-group {

@@ -653,8 +653,32 @@ function initMobileNav() {
     }
   });
 
-  // Close mobile menu when tapping any navigation link
-  const links = navLinks.querySelectorAll('a');
+  // Mobile dropdown toggles
+  const dropdownTriggers = navLinks.querySelectorAll('.dropdown-trigger');
+  dropdownTriggers.forEach(trigger => {
+    trigger.addEventListener('click', (e) => {
+      // If mobile view (screen <= 860px)
+      if (window.innerWidth <= 860) {
+        e.preventDefault();
+        e.stopPropagation();
+        const parentItem = trigger.closest('.nav-dropdown-item');
+        if (parentItem) {
+          // Toggle current
+          const wasOpen = parentItem.classList.contains('is-open');
+          // Close other open dropdowns
+          navLinks.querySelectorAll('.nav-dropdown-item.is-open').forEach(item => {
+            item.classList.remove('is-open');
+          });
+          if (!wasOpen) {
+            parentItem.classList.add('is-open');
+          }
+        }
+      }
+    });
+  });
+
+  // Close mobile menu when tapping navigation link (excluding dropdown triggers)
+  const links = navLinks.querySelectorAll('a:not(.dropdown-trigger)');
   links.forEach(link => {
     link.addEventListener('click', () => {
       closeMobileMenu();
