@@ -202,7 +202,7 @@ def assemble_video_and_thumbnail(
 
     if quality == "preview":
         res = (480, 854) if is_vert else (854, 480)
-        fps = 15
+        fps = 4
         xfade = 0.0
         preset = "ultrafast"
         crf = "28"
@@ -238,7 +238,13 @@ def assemble_video_and_thumbnail(
     for idx, (scene, img_p, (aud_p, dur)) in enumerate(zip(scenes, image_paths, audio_items), start=1):
         cam = (scene.get("vfx_spec") or {}).get("camera_movement", "gentle_push_in_zoom")
         frames = max(fps, int(round(dur * fps)))
-        vf = _camera_vfx_filter(cam, frames, w, h, fps)
+        # Ultra-fast static scale in 480p concept preview (10x faster on Render Free 0.1 CPU); full VFX zoompan in 1080p master
+        if quality == "preview":
+            vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},format=yuv420p"
+            tune = ["-tune", "stillimage"]
+        else:
+            vf = _camera_vfx_filter(cam, frames, w, h, fps)
+            tune = []
         clip_p = clips_dir / f"clip_{idx:02d}.mp4"
 
         if scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
@@ -246,19 +252,19 @@ def assemble_video_and_thumbnail(
             pad_y = (145 if h > w else 68) if quality == "preview" else (350 if h > w else 155)
             _run_ff(
                 [
-                    ffmpeg, "-y", *threads, "-loop", "1", "-i", str(img_p), "-i", str(aud_p), "-i", str(host_badge),
+                    ffmpeg, "-y", *threads, "-loop", "1", "-framerate", str(fps), "-i", str(img_p), "-i", str(aud_p), "-i", str(host_badge),
                     "-filter_complex", f"[0:v]{vf}[bg];[bg][2:v]overlay={pad_x}:H-h-{pad_y}[outv]",
                     "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
                 ]
             )
         else:
             _run_ff(
                 [
-                    ffmpeg, "-y", *threads, "-loop", "1", "-i", str(img_p), "-i", str(aud_p),
+                    ffmpeg, "-y", *threads, "-loop", "1", "-framerate", str(fps), "-i", str(img_p), "-i", str(aud_p),
                     "-vf", vf, "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
                 ]
             )

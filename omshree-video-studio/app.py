@@ -33,7 +33,7 @@ from engine.proofreader import run_proofread
 
 app = Flask(__name__, template_folder=str(Path(__file__).resolve().parent / "templates"))
 app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", TEMPLATES_AUTO_RELOAD=True)
 db.init_db()
 
 
@@ -710,6 +710,15 @@ def serve_media(pid: int, kind: str):
     return send_file(str(target), conditional=True)
 
 
+def recover_interrupted_jobs() -> None:
+    """Re-queue any jobs left in Processing/Queued after a server restart so nothing freezes."""
+    for p in reversed(db.list_projects()):
+        if p.get("status") in ("Processing", "Queued"):
+            q = p.get("render_quality") if p.get("render_quality") in ("preview", "hd1080") else "preview"
+            enqueue_render(p["id"], offline_mode=False, quality=q)
+
+
 if __name__ == "__main__":
     cfg = _cfg()
+    recover_interrupted_jobs()
     app.run(host="0.0.0.0", port=cfg.port, debug=False, threaded=True)
