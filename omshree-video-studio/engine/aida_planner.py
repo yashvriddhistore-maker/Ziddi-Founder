@@ -165,7 +165,7 @@ def generate_script(project: Dict[str, Any], outline: Dict[str, Any], cfg: AppCo
     item = project.get("item_focus") or "प्राकृतिक रुद्राक्ष व रत्न"
     origin = project.get("origin_context") or "नेपाल व इंडोनेशिया की प्रामाणिक उत्पत्ति"
     granth = project.get("granth_ref") or "सनातन ऋषि परंपरा"
-    landing_url = cfg.landing_url_for(project["slug"])
+    landing_url = (project.get("cta_url") or "").strip() or cfg.public_base_url or "https://your-landing-page.com"
 
     if is_hi:
         if is_short:
@@ -344,7 +344,7 @@ def generate_storyboard(
         "thumbnail_badge": outline.get("thumbnail_badge") or cfg.brand_name,
         "description_summary": outline.get("opening_summary") or "",
         "narrator": cfg.narrator.to_dict(),
-        "landing_url": cfg.landing_url_for(project["slug"]),
+        "landing_url": (project.get("cta_url") or "").strip() or cfg.public_base_url or "https://your-landing-page.com",
         "chapters": outline.get("chapters") or [],
         "scenes": scenes,
     }

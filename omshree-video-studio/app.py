@@ -148,21 +148,6 @@ def studio_home():
     )
 
 
-@app.route("/go/<slug>")
-def landing_page(slug: str):
-    """Post-click AIDA destination: Chat with AI Guide OR Place Direct Order."""
-    cfg = _cfg()
-    project = db.get_project_by_slug(slug)
-    return render_template(
-        "landing.html",
-        brand=cfg.brand_name,
-        slug=slug,
-        project=project,
-        narrator=cfg.narrator.to_dict(),
-        whatsapp_number=cfg.whatsapp_number,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Studio API Routes
 # ---------------------------------------------------------------------------
@@ -176,7 +161,6 @@ def api_health():
             "brand": cfg.brand_name,
             "system_type": "cloud_web_app",
             "projects": len(db.list_projects()),
-            "orders": len(db.list_orders()),
             "posting": posting_readiness(cfg),
         }
     )
@@ -185,7 +169,7 @@ def api_health():
 @app.route("/api/projects", methods=["GET"])
 def api_list_projects():
     cfg = _cfg()
-    return jsonify({"projects": db.list_projects(), "orders": db.list_orders(), "posting": posting_readiness(cfg)})
+    return jsonify({"projects": db.list_projects(), "posting": posting_readiness(cfg)})
 
 
 @app.route("/api/projects", methods=["POST"])
@@ -206,6 +190,7 @@ def api_create_project():
             "item_focus": payload.get("item_focus") or "Authentic Nepali Rudraksha",
             "origin_context": payload.get("origin_context") or "Nepal vs Indonesia origin & natural structure",
             "granth_ref": payload.get("granth_ref") or "शिव पुराण एवं सनातन ऋषि परंपरा",
+            "cta_url": (payload.get("cta_url") or "").strip(),
             "privacy": payload.get("privacy") or "private",
             "status": "Draft",
             "current_stage": "topic_input",
@@ -250,6 +235,7 @@ def api_edit_stage(pid: int, stage_id: str):
             item_focus=data.get("item_focus", p["item_focus"]),
             origin_context=data.get("origin_context", p["origin_context"]),
             granth_ref=data.get("granth_ref", p["granth_ref"]),
+            cta_url=data.get("cta_url", p.get("cta_url", "")),
         )
     elif stage_id == "summary_and_chapter_outline":
         db.update_project(
@@ -369,56 +355,6 @@ def api_post(pid: int):
     except Exception as exc:
         db.update_project(pid, error=str(exc))
         return jsonify({"error": str(exc)}), 400
-
-
-# ---------------------------------------------------------------------------
-# Post-Click Landing Page APIs (Chatbot + Direct Order)
-# ---------------------------------------------------------------------------
-
-@app.route("/api/landing/chat", methods=["POST"])
-def api_landing_chat():
-    cfg = _cfg()
-    data = request.get_json(force=True, silent=True) or {}
-    msg = (data.get("message") or "").strip()
-    slug = (data.get("slug") or "").strip()
-    if not msg:
-        return jsonify({"reply": "Namaste! Ask me about authenticity, origin (Nepal vs Indonesia), lab reports, or how to order."})
-
-    proj = db.get_project_by_slug(slug) if slug else None
-    item = (proj.get("item_focus") if proj else None) or "Natural Certified Rudraksha & Gemstones"
-
-    if cfg.gemini_api_key:
-        try:
-            from google import genai  # type: ignore
-
-            client = genai.Client(api_key=cfg.gemini_api_key)
-            prompt = (
-                f"You are the calm, respectful {cfg.brand_name} Sanatan heritage guide chatbot. "
-                f"Item context: {item}. Never make guaranteed medical or wealth claims. "
-                f"Answer concisely in the same language as the user (Hindi or English), and mention they can place a direct order on this page.\n\nUser: {msg}"
-            )
-            r = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-            return jsonify({"reply": r.text.strip()})
-        except Exception:
-            pass
-
-    low = msg.lower()
-    if any(k in low for k in ("price", "cost", "rate", "कीमत", "रेट", "order", "ऑर्डर")):
-        reply = f"Namaste! For {item}, pricing depends on natural origin, weight, and lab certification. You can submit the Direct Order form right beside this chat and our team will share an unedited daylight video & exact quote before dispatch."
-    elif any(k in low for k in ("real", "fake", "certificate", "lab", "असली", "नकली", "सर्टिफिकेट")):
-        reply = f"Every {item} from {cfg.brand_name} comes with an independent gemological/rudraksha lab certificate, GST invoice, and an unedited daylight inspection video before shipping."
-    else:
-        reply = f"Namaste! I am the {cfg.brand_name} Guide. We focus on authentic, shastra-aligned {item}. Ask about origin (e.g. Nepal vs Indonesia), wearing rules, lab verification, or use the Direct Order form on this page."
-    return jsonify({"reply": reply})
-
-
-@app.route("/api/landing/order", methods=["POST"])
-def api_landing_order():
-    data = request.get_json(force=True, silent=True) or {}
-    if not (data.get("customer_name") and data.get("phone")):
-        return jsonify({"error": "Name and phone number are required"}), 400
-    oid = db.create_order(data)
-    return jsonify({"order_id": oid, "status": "Confirmed — our team will share a daylight verification video shortly."}), 201
 
 
 @app.route("/media/<int:pid>/<kind>")

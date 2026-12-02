@@ -58,22 +58,10 @@ def main() -> None:
     assert ap.status_code == 200 and ap.get_json()["project"]["status"] == "Approved"
     print("[OK] Human Final Approval Gate verified (403 blocked before OK -> Approved after OK)")
 
-    # 6. Post-Click Landing Page (Chatbot + Direct Order)
-    assert c.get(f"/go/{slug}").status_code == 200
-    ch = c.post("/api/landing/chat", json={"slug": slug, "message": "Is lab certificate provided?"})
-    assert ch.status_code == 200 and "certificate" in ch.get_json()["reply"].lower()
-    od = c.post(
-        "/api/landing/order",
-        json={
-            "project_slug": slug,
-            "product_name": "5 Mukhi Nepali Rudraksha",
-            "customer_name": "Test Seeker",
-            "phone": "919876543210",
-            "city": "Haridwar",
-        },
-    )
-    assert od.status_code == 201
-    print(f"[OK] Post-Click Landing Page (/go/{slug}) Chatbot & Direct Order #{od.get_json()['order_id']} verified")
+    # 6. Verify built-in /go/ landing page removed & external cta_url present in metadata
+    assert c.get(f"/go/{slug}").status_code == 404
+    assert "https://" in rp["metadata_text"]
+    print("[OK] Built-in order/landing page removed; external CTA URL in description verified")
 
     # 7. Create a Detailed (135-180s, 16:9) project (max 4 talking points + overflow)
     rd = c.post(

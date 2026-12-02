@@ -32,6 +32,7 @@ PROJECT_COLUMNS: Dict[str, str] = {
     "item_focus": "TEXT DEFAULT ''",
     "origin_context": "TEXT DEFAULT ''",
     "granth_ref": "TEXT DEFAULT ''",
+    "cta_url": "TEXT DEFAULT ''",
     "current_stage": "TEXT NOT NULL DEFAULT 'topic_input'",
     "status": "TEXT NOT NULL DEFAULT 'Draft'",  # Draft | Processing | Needs Approval | Approved | Rejected | Posted | Failed
     "progress": "TEXT DEFAULT ''",

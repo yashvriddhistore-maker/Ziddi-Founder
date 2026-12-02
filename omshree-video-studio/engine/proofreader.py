@@ -76,11 +76,11 @@ def run_proofread(project: Dict[str, Any], cfg: AppConfig) -> Dict[str, Any]:
     else:
         add("pass", "Policy", "Calm, respectful tone — no guarantee/cure claims detected")
 
-    # 5. Landing page CTA (Chatbot / Direct Order)
-    if f"/go/{project.get('slug', '')}" in meta:
-        add("pass", "CTA", "Landing page link present in description (Chatbot + Direct Order)")
+    # 5. External Landing Page CTA
+    if "http://" in meta or "https://" in meta:
+        add("pass", "CTA", "External landing page CTA link present in description")
     else:
-        add("warn", "CTA", "Landing page link missing from metadata")
+        add("warn", "CTA", "No CTA URL in description yet — add your landing page link in metadata")
 
     # 6. Video file, duration target, resolution, audio & thumbnail
     out_dir = Path(project["out_dir"]) if project.get("out_dir") else None
