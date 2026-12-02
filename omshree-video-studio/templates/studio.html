@@ -161,6 +161,15 @@
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       text-align: center; padding: 20px; color: #065F46;
     }
+    .prog-wrap { width: 100%; max-width: 440px; margin-top: 12px; }
+    .prog-head { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 6px; color: #065F46; }
+    .prog-track { width: 100%; height: 12px; background: #D1FAE5; border-radius: 999px; overflow: hidden; }
+    .prog-fill { height: 100%; background: linear-gradient(90deg, #10B981, #F59E0B); border-radius: 999px; transition: width .4s ease; }
+    .batch-banner {
+      display: none; background: linear-gradient(90deg, #EFF6FF, #ECFDF5); border: 1px solid #93C5FD;
+      border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; color: #1E3A8A;
+      align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
 
     /* Sorted Middle Pipeline Stepper */
     .pipeline-card {
@@ -276,6 +285,12 @@
           <div class="kpi-icon" style="background:#E11D48">🚀</div>
           <div><div class="kpi-label">Auto-Posted</div><div class="kpi-val" id="kPosted">0</div></div>
         </div>
+      </div>
+
+      <!-- Live Batch Queue ETA Banner (shown automatically during bulk/active rendering) -->
+      <div class="batch-banner" id="batchBanner">
+        <div><b>⚡ Active Production Queue:</b> <span id="batchText">0 videos in progress</span></div>
+        <div id="batchEta" style="font-weight:800;color:#047857">⏱️ Est. Window: --</div>
       </div>
 
       <!-- TWO HIGHLIGHTED HERO SPACES: INITIAL INPUT vs FINAL OUTPUT -->
@@ -448,10 +463,27 @@ function toast(msg) {
 function esc(s) { return String(s || "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
 function scrollToZone(id) { document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
 
+function fmtEta(sec) {
+  sec = Math.max(0, Math.round(Number(sec) || 0));
+  if (sec <= 0) return "Done";
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m > 0 ? `~${m}m ${s}s left` : `~${s}s left`;
+}
+
 async function loadAll(selectFirst = false) {
   const r = await fetch("/api/projects");
   const d = await r.json();
   state.projects = d.projects || [];
+  const qs = d.queue_stats || { active_count: 0, batch_eta_seconds: 0 };
+
+  const banner = document.getElementById("batchBanner");
+  if (qs.active_count > 0) {
+    banner.style.display = "flex";
+    document.getElementById("batchText").textContent = `${qs.active_count} video(s) rendering/queued sequentially`;
+    document.getElementById("batchEta").textContent = `⏱️ Total Est. Window: ${fmtEta(qs.batch_eta_seconds)}`;
+  } else {
+    banner.style.display = "none";
+  }
 
   document.getElementById("kTotal").textContent = state.projects.length;
   document.getElementById("kPending").textContent = state.projects.filter(p => p.status === "Needs Approval" || p.status === "Draft").length;
@@ -459,12 +491,15 @@ async function loadAll(selectFirst = false) {
   document.getElementById("kPosted").textContent = state.projects.filter(p => p.status === "Posted").length;
 
   const q = document.getElementById("sidebarQueue");
-  q.innerHTML = state.projects.length ? state.projects.map(p => `
-    <div class="q-item ${state.selectedId === p.id ? 'active' : ''}" onclick="selectProj(${p.id})">
-      <div class="q-title">#${p.id} · ${esc(p.topic)}</div>
-      <div class="q-sub"><span>${esc(p.format_key)} · ${esc(p.language)}</span><b>${esc(p.status)}</b></div>
-    </div>
-  `).join("") : `<div style="font-size:12px;opacity:.75;padding:8px">No videos yet.</div>`;
+  q.innerHTML = state.projects.length ? state.projects.map(p => {
+    const pct = Number(p.progress_pct || 0);
+    const liveTag = (p.status === "Processing" || p.status === "Queued") ? `${pct}% · ${fmtEta(p.eta_seconds)}` : p.status;
+    return `
+      <div class="q-item ${state.selectedId === p.id ? 'active' : ''}" onclick="selectProj(${p.id})">
+        <div class="q-title">#${p.id} · ${esc(p.topic)}</div>
+        <div class="q-sub"><span>${esc(p.format_key)} · ${esc(p.language)}</span><b>${esc(liveTag)}</b></div>
+      </div>`;
+  }).join("") : `<div style="font-size:12px;opacity:.75;padding:8px">No videos yet.</div>`;
 
   if (selectFirst && state.projects.length) {
     state.selectedId = state.projects[0].id;
@@ -540,11 +575,18 @@ function renderSelected() {
     postBtn.disabled = !canPost;
     postBtn.textContent = canPost ? "🚀 Auto-Post Now" : "🔒 Auto-Post (Approve OK First)";
   } else {
+    const pct = Number(p.progress_pct || 0);
+    const isBusy = (p.status === "Processing" || p.status === "Queued");
     document.getElementById("finalMediaArea").innerHTML = `
       <div class="output-placeholder">
-        <div style="font-size:28px;margin-bottom:6px">${p.status === "Processing" ? "⏳" : "🎬"}</div>
-        <b>${p.status === "Processing" ? "Rendering Video & SFX..." : "Plan Ready — Video Not Rendered Yet"}</b>
+        <div style="font-size:28px;margin-bottom:6px">${isBusy ? "⏳" : "🎬"}</div>
+        <b>${isBusy ? `Rendering Video (${pct}%)` : "Plan Ready — Video Not Rendered Yet"}</b>
         <span style="font-size:12.5px;margin-top:4px">${esc(p.progress || "Click Render Selected Video above to assemble the final MP4.")}</span>
+        ${isBusy ? `
+          <div class="prog-wrap">
+            <div class="prog-head"><span>Progress: ${pct}%</span><span>⏱️ ${fmtEta(p.eta_seconds)}</span></div>
+            <div class="prog-track"><div class="prog-fill" style="width:${Math.max(6, pct)}%"></div></div>
+          </div>` : ""}
       </div>`;
     document.getElementById("finalControls").style.display = "none";
   }
@@ -773,7 +815,7 @@ async function importQueueFile(ev) {
 }
 
 initServerSwitcher();
-setInterval(() => { if (state.projects.some(p => p.status === "Processing" || p.status === "Queued")) loadAll(false); }, 4000);
+setInterval(() => { if (state.projects.some(p => p.status === "Processing" || p.status === "Queued")) loadAll(false); }, 2500);
 loadAll(true);
 </script>
 </body>

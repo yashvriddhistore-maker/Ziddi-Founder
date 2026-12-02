@@ -11,6 +11,7 @@ import os
 import queue
 import secrets
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -109,9 +110,23 @@ def _ensure_worker() -> None:
         _worker_started = True
 
 
+def _est_total_sec(format_key: str) -> int:
+    # Conservative realistic estimate (seconds): Short ~65s, Detailed ~140s
+    return 65 if format_key == "short" else 140
+
+
 def enqueue_render(pid: int, offline_mode: bool = False) -> None:
     _ensure_worker()
-    db.update_project(pid, status="Queued", progress="In sequential bulk render queue...")
+    p = db.get_project(pid)
+    est = _est_total_sec((p or {}).get("format_key", "detailed"))
+    ahead = _render_queue.qsize()
+    db.update_project(
+        pid,
+        status="Queued",
+        progress=f"Queued (#{ahead + 1} in line)",
+        progress_pct=5,
+        eta_seconds=est * (ahead + 1),
+    )
     _render_queue.put((pid, offline_mode))
 
 
@@ -156,7 +171,18 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
     if not p.get("storyboard_json"):
         p = _run_plan_stages(project_id)
 
-    db.update_project(project_id, current_stage="voiceover_and_visuals", status="Processing", progress="Generating locked voiceover & story-synced visuals...", error="")
+    total_est = _est_total_sec(p.get("format_key", "detailed"))
+    start_ts = str(int(time.time()))
+    db.update_project(
+        project_id,
+        current_stage="voiceover_and_visuals",
+        status="Processing",
+        progress="Stage 5A · Generating locked narrator voiceover (slow calm tempo)...",
+        progress_pct=15,
+        eta_seconds=int(total_est * 0.85),
+        render_started_at=start_ts,
+        error="",
+    )
 
     try:
         sb = p["storyboard_json"]
@@ -166,6 +192,12 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
         work.mkdir(parents=True, exist_ok=True)
 
         audio_items = generate_voiceovers(scenes, work / "audio", p["language"], cfg, offline_mode=offline_mode)
+        db.update_project(
+            project_id,
+            progress=f"Stage 5B · Generating {len(scenes)} story-synced visuals...",
+            progress_pct=42,
+            eta_seconds=int(total_est * 0.58),
+        )
         image_paths = generate_visuals(scenes, work / "images", p["format_key"], cfg, offline_mode=offline_mode)
 
         for sc, (_, dur) in zip(scenes, audio_items):
@@ -182,7 +214,9 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
             storyboard_json=sb,
             media_manifest_json=manifest,
             current_stage="assembled_video_preview",
-            progress="Assembling VFX (pan/tilt/push-in), subtle SFX + auto-ducking & narrator thumbnail...",
+            progress="Stage 6 · Assembling FFmpeg VFX (pan/tilt/push-in), subtle SFX + auto-ducking & narrator thumbnail...",
+            progress_pct=62,
+            eta_seconds=int(total_est * 0.38),
         )
 
         assembled = assemble_video_and_thumbnail(sb, image_paths, audio_items, p["format_key"], out_dir, cfg)
@@ -197,7 +231,9 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
             thumb_path=str(assembled["thumb_path"]),
             metadata_text=meta_text,
             current_stage="automated_proofreading",
-            progress="Running automated proofreading checks...",
+            progress="Stage 7 · Running automated proofreading checks...",
+            progress_pct=92,
+            eta_seconds=5,
         )
 
         updated = db.get_project(project_id)
@@ -209,12 +245,14 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
             current_stage="human_final_approval",
             status="Needs Approval",
             approval_decision="",
-            progress="Ready for Human Final Approval ('OK' required before auto-posting)",
+            progress="100% Complete — Ready for Human Final Approval ('OK')",
+            progress_pct=100,
+            eta_seconds=0,
             error="",
         )
         return db.get_project(project_id)  # type: ignore[return-value]
     except Exception as exc:
-        db.update_project(project_id, status="Failed", progress="", error=str(exc))
+        db.update_project(project_id, status="Failed", progress="Failed", progress_pct=0, eta_seconds=0, error=str(exc))
         raise
 
 
@@ -256,7 +294,16 @@ def api_health():
 @app.route("/api/projects", methods=["GET"])
 def api_list_projects():
     cfg = _cfg()
-    return jsonify({"projects": db.list_projects(), "posting": posting_readiness(cfg)})
+    projs = db.list_projects()
+    active = [p for p in projs if p.get("status") in ("Queued", "Processing")]
+    batch_eta = sum(int(p.get("eta_seconds") or _est_total_sec(p.get("format_key", "detailed"))) for p in active)
+    return jsonify(
+        {
+            "projects": projs,
+            "posting": posting_readiness(cfg),
+            "queue_stats": {"active_count": len(active), "batch_eta_seconds": batch_eta},
+        }
+    )
 
 
 @app.route("/api/projects", methods=["POST"])

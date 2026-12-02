@@ -36,6 +36,9 @@ PROJECT_COLUMNS: Dict[str, str] = {
     "current_stage": "TEXT NOT NULL DEFAULT 'topic_input'",
     "status": "TEXT NOT NULL DEFAULT 'Draft'",  # Draft | Processing | Needs Approval | Approved | Rejected | Posted | Failed
     "progress": "TEXT DEFAULT ''",
+    "progress_pct": "INTEGER DEFAULT 0",
+    "eta_seconds": "INTEGER DEFAULT 0",
+    "render_started_at": "TEXT DEFAULT ''",
     "error": "TEXT DEFAULT ''",
     # Editable stage payloads
     "outline_json": "TEXT DEFAULT ''",
