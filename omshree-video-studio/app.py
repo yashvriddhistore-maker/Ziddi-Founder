@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import json
+import os
 import queue
+import secrets
 import threading
 from pathlib import Path
 from typing import Any, Dict, List
 
-from flask import Flask, abort, jsonify, render_template, request, send_file
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 
 import db
 from config import ASSETS_DIR, AppConfig, PALETTE, PIPELINE_STAGES, VIDEO_FORMATS
@@ -28,7 +31,57 @@ from engine.poster import post_approved_project, posting_readiness
 from engine.proofreader import run_proofread
 
 app = Flask(__name__, template_folder=str(Path(__file__).resolve().parent / "templates"))
+app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 db.init_db()
+
+
+def _auth_enabled() -> bool:
+    return bool(os.getenv("STUDIO_PASSWORD", "").strip())
+
+
+@app.before_request
+def _require_login():
+    """Block all public access whenever STUDIO_PASSWORD is set in the environment."""
+    if not _auth_enabled():
+        return None
+    if request.path in ("/login", "/logout", "/api/health", "/static-logo"):
+        return None
+    if session.get("studio_auth") is True:
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Authentication required"}), 401
+    return redirect(url_for("login_page"))
+
+
+@app.route("/static-logo")
+def static_logo():
+    p = ASSETS_DIR / "logo.png"
+    return send_file(str(p), conditional=True) if p.exists() else abort(404)
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login_page():
+    cfg = _cfg()
+    if not _auth_enabled():
+        return redirect(url_for("studio_home"))
+    error = ""
+    if request.method == "POST":
+        want_user = os.getenv("STUDIO_USERNAME", "admin").strip()
+        want_pass = os.getenv("STUDIO_PASSWORD", "").strip()
+        got_user = (request.form.get("username") or "").strip()
+        got_pass = request.form.get("password") or ""
+        if hmac.compare_digest(got_user, want_user) and hmac.compare_digest(got_pass, want_pass):
+            session["studio_auth"] = True
+            return redirect(url_for("studio_home"))
+        error = "गलत यूज़रनेम या पासवर्ड — कृपया दोबारा प्रयास करें।"
+    return render_template("login.html", brand=cfg.brand_name, error=error)
+
+
+@app.route("/logout")
+def logout_page():
+    session.clear()
+    return redirect(url_for("login_page"))
 
 # Sequential background render queue (safe for 10 to 200+ bulk videos without overloading CPU/RAM)
 _render_queue: "queue.Queue[tuple[int, bool]]" = queue.Queue()

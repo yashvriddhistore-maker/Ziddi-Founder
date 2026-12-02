@@ -10,6 +10,12 @@ services:
         value: /data
       - key: BRAND_NAME
         value: OM SHREE
+      - key: STUDIO_USERNAME
+        value: admin
+      - key: STUDIO_PASSWORD
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
       - key: PUBLIC_BASE_URL
         sync: false
       - key: GEMINI_API_KEY

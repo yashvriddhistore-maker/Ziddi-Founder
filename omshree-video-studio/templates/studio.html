@@ -226,9 +226,12 @@
   <div class="main" id="top">
     <div class="topbar">
       <div style="font-weight:700;font-size:14px">{{ brand }} · AIDA Sanatan Video Automation</div>
-      <div class="narrator-pill">
-        <img src="/media/0/narrator" alt="{{ narrator.name }}" onerror="this.style.display='none'" />
-        <span><b>{{ narrator.hindi_name }}</b> · 🔒 Locked Voice ({{ narrator.tempo_rate }})</span>
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="narrator-pill">
+          <img src="/media/0/narrator" alt="{{ narrator.name }}" onerror="this.style.display='none'" />
+          <span><b>{{ narrator.hindi_name }}</b> · 🔒 Locked Voice ({{ narrator.tempo_rate }})</span>
+        </div>
+        <a href="/logout" style="color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28)">Logout</a>
       </div>
     </div>
 
