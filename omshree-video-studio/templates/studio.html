@@ -269,55 +269,105 @@
       <div class="hero-split">
         <!-- 1. INITIAL INPUT SPACE -->
         <section class="zone-card zone-initial" id="initialZone">
-          <span class="zone-badge badge-initial">⚡ STEP 1 · INITIAL INPUT SPACE</span>
-          <h2 id="inputHeading">Create New Focused Video</h2>
-          <p class="zone-desc">Keep each video slim &amp; calm (max 4 talking points). Extra subtopics automatically move to Next Video Ideas.</p>
-
-          <label>Focused Video Topic (Hindi / English) *</label>
-          <input id="inTopic" placeholder="जैसे: नेपाल बनाम इंडोनेशिया 5 मुखी रुद्राक्ष का प्रामाणिक अंतर" />
-
-          <div class="two">
-            <div>
-              <label>Video Format</label>
-              <select id="inFormat">
-                <option value="detailed">Detailed (2:15–3:00 · 16:9)</option>
-                <option value="short">Short (45–60s · 9:16)</option>
-              </select>
-            </div>
-            <div>
-              <label>Language</label>
-              <select id="inLang">
-                <option value="hi">Hindi (हिन्दी)</option>
-                <option value="en">English</option>
-              </select>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <span class="zone-badge badge-initial" style="margin:0">⚡ STEP 1 · INITIAL INPUT SPACE</span>
+            <div style="display:flex;gap:6px">
+              <button class="step-pill active" id="tabSingle" onclick="switchInputMode('single')">Single Video</button>
+              <button class="step-pill" id="tabBulk" onclick="switchInputMode('bulk')">📦 Bulk (10–200+ Keywords)</button>
             </div>
           </div>
 
-          <div class="two">
-            <div>
-              <label>Item Focus</label>
-              <input id="inItem" value="5 Mukhi Nepali Rudraksha" />
+          <div id="singleInputBox">
+            <h2 id="inputHeading">Create New Focused Video</h2>
+            <p class="zone-desc">Keep each video slim &amp; calm (max 4 talking points). Extra subtopics automatically move to Next Video Ideas.</p>
+
+            <label>Focused Video Topic (Hindi / English) *</label>
+            <input id="inTopic" placeholder="जैसे: नेपाल बनाम इंडोनेशिया 5 मुखी रुद्राक्ष का प्रामाणिक अंतर" />
+
+            <div class="two">
+              <div>
+                <label>Video Format</label>
+                <select id="inFormat">
+                  <option value="detailed">Detailed (2:15–3:00 · 16:9)</option>
+                  <option value="short">Short (45–60s · 9:16)</option>
+                </select>
+              </div>
+              <div>
+                <label>Language</label>
+                <select id="inLang">
+                  <option value="hi">Hindi (हिन्दी)</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label>Origin / Story Context</label>
-              <input id="inOrigin" value="नेपाल बनाम इंडोनेशिया की प्राकृतिक उत्पत्ति" />
+
+            <div class="two">
+              <div>
+                <label>Item Focus</label>
+                <input id="inItem" value="5 Mukhi Nepali Rudraksha" />
+              </div>
+              <div>
+                <label>Origin / Story Context</label>
+                <input id="inOrigin" value="नेपाल बनाम इंडोनेशिया की प्राकृतिक उत्पत्ति" />
+              </div>
+            </div>
+
+            <div class="two">
+              <div>
+                <label>Shastra / Granth Reference</label>
+                <input id="inGranth" value="शिव पुराण एवं सनातन ऋषि परंपरा" />
+              </div>
+              <div>
+                <label>External CTA / Landing Page URL</label>
+                <input id="inCta" placeholder="https://your-landing-page.com" />
+              </div>
+            </div>
+
+            <div class="row">
+              <button class="btn btn-primary" id="btnCreatePlan" onclick="submitInitial(false)">✨ Generate AIDA Plan</button>
+              <button class="btn btn-emerald" id="btnCreateRender" onclick="submitInitial(true)">⚡ Plan + Render Video</button>
             </div>
           </div>
 
-          <div class="two">
-            <div>
-              <label>Shastra / Granth Reference</label>
-              <input id="inGranth" value="शिव पुराण एवं सनातन ऋषि परंपरा" />
-            </div>
-            <div>
-              <label>External CTA / Landing Page URL</label>
-              <input id="inCta" placeholder="https://your-landing-page.com" />
-            </div>
-          </div>
+          <div id="bulkInputBox" style="display:none">
+            <h2>Bulk Keyword / CSV Video Factory</h2>
+            <p class="zone-desc">Paste 10–200+ keywords (one per line) OR upload a <code>.csv</code> / <code>.txt</code> file. Videos render one-by-one safely and stop at <b>Human OK Approval</b>.</p>
 
-          <div class="row">
-            <button class="btn btn-primary" id="btnCreatePlan" onclick="submitInitial(false)">✨ Generate AIDA Plan</button>
-            <button class="btn btn-emerald" id="btnCreateRender" onclick="submitInitial(true)">⚡ Plan + Render Video</button>
+            <label>Paste Keywords (One Topic Per Line)</label>
+            <textarea id="bulkKeywords" style="min-height:110px" placeholder="5 मुखी नेपाली रुद्राक्ष के लाभ&#10;नेपाल बनाम इंडोनेशिया रुद्राक्ष अंतर&#10;कर्क राशि के लिए असली मोती की पहचान"></textarea>
+
+            <label>OR Upload CSV / TXT File (up to 500 keywords)</label>
+            <input type="file" id="bulkFile" accept=".csv,.txt" />
+
+            <div class="two">
+              <div>
+                <label>Default Format</label>
+                <select id="bulkFormat">
+                  <option value="short">Short (45–60s · 9:16)</option>
+                  <option value="detailed">Detailed (2:15–3:00 · 16:9)</option>
+                </select>
+              </div>
+              <div>
+                <label>Default Language</label>
+                <select id="bulkLang">
+                  <option value="hi">Hindi (हिन्दी)</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+            </div>
+
+            <label>Default External CTA / Landing Page URL (optional)</label>
+            <input id="bulkCta" placeholder="https://your-landing-page.com" />
+
+            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer">
+              <input type="checkbox" id="bulkAutoStart" checked style="width:auto" />
+              <span>Auto-start sequential video production immediately</span>
+            </label>
+
+            <div class="row">
+              <button class="btn btn-primary" onclick="submitBulk()">🚀 Import &amp; Start Bulk Production</button>
+              <button class="btn" onclick="startAllDrafts()">▶ Render All Pending Drafts</button>
+            </div>
           </div>
         </section>
 
@@ -607,7 +657,55 @@ async function postActive() {
   loadAll(false);
 }
 
-setInterval(() => { if (state.projects.some(p => p.status === "Processing")) loadAll(false); }, 4000);
+function switchInputMode(mode) {
+  const isBulk = mode === "bulk";
+  document.getElementById("singleInputBox").style.display = isBulk ? "none" : "block";
+  document.getElementById("bulkInputBox").style.display = isBulk ? "block" : "none";
+  document.getElementById("tabSingle").classList.toggle("active", !isBulk);
+  document.getElementById("tabBulk").classList.toggle("active", isBulk);
+}
+
+async function submitBulk() {
+  const fileEl = document.getElementById("bulkFile");
+  const kwText = document.getElementById("bulkKeywords").value.trim();
+  const format_key = document.getElementById("bulkFormat").value;
+  const language = document.getElementById("bulkLang").value;
+  const cta_url = document.getElementById("bulkCta").value.trim();
+  const auto_start = document.getElementById("bulkAutoStart").checked;
+
+  let r;
+  if (fileEl.files && fileEl.files.length > 0) {
+    const fd = new FormData();
+    fd.append("file", fileEl.files[0]);
+    fd.append("format_key", format_key);
+    fd.append("language", language);
+    fd.append("cta_url", cta_url);
+    fd.append("auto_start", String(auto_start));
+    r = await fetch("/api/projects/bulk", { method: "POST", body: fd });
+  } else {
+    if (!kwText) return toast("Paste keywords (1 per line) or choose a CSV/TXT file");
+    r = await fetch("/api/projects/bulk", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ keywords: kwText, format_key, language, cta_url, auto_start }),
+    });
+  }
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Bulk import failed");
+  document.getElementById("bulkKeywords").value = "";
+  fileEl.value = "";
+  toast(`Imported ${d.created_count} videos! ${d.auto_started ? "Sequential production started." : "Saved as Drafts."}`);
+  await loadAll(true);
+}
+
+async function startAllDrafts() {
+  const r = await fetch("/api/projects/queue/start", { method: "POST" });
+  const d = await r.json();
+  toast(`Queued ${d.queued_count} draft video(s) for sequential production!`);
+  loadAll(false);
+}
+
+setInterval(() => { if (state.projects.some(p => p.status === "Processing" || p.status === "Queued")) loadAll(false); }, 4000);
 loadAll(true);
 </script>
 </body>

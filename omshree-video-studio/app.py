@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import queue
 import threading
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
 
@@ -26,6 +29,37 @@ from engine.proofreader import run_proofread
 
 app = Flask(__name__, template_folder=str(Path(__file__).resolve().parent / "templates"))
 db.init_db()
+
+# Sequential background render queue (safe for 10 to 200+ bulk videos without overloading CPU/RAM)
+_render_queue: "queue.Queue[tuple[int, bool]]" = queue.Queue()
+_worker_lock = threading.Lock()
+_worker_started = False
+
+
+def _ensure_worker() -> None:
+    global _worker_started
+    with _worker_lock:
+        if _worker_started:
+            return
+
+        def _loop() -> None:
+            while True:
+                pid, offline = _render_queue.get()
+                try:
+                    _run_render_and_proofread(pid, offline_mode=offline)
+                except Exception as exc:
+                    print(f"[BulkWorker] Project #{pid} failed: {exc}")
+                finally:
+                    _render_queue.task_done()
+
+        threading.Thread(target=_loop, daemon=True, name="omshree-render-worker").start()
+        _worker_started = True
+
+
+def enqueue_render(pid: int, offline_mode: bool = False) -> None:
+    _ensure_worker()
+    db.update_project(pid, status="Queued", progress="In sequential bulk render queue...")
+    _render_queue.put((pid, offline_mode))
 
 
 def _cfg() -> AppConfig:
@@ -279,9 +313,115 @@ def api_run_render(pid: int):
         except Exception as exc:
             return jsonify({"error": str(exc)}), 500
 
-    db.update_project(pid, status="Processing", progress="Render queued...")
-    threading.Thread(target=_run_render_and_proofread, args=(pid, offline), daemon=True).start()
+    enqueue_render(pid, offline_mode=offline)
     return jsonify({"project": db.get_project(pid)}), 202
+
+
+@app.route("/api/projects/bulk", methods=["POST"])
+def api_bulk_create():
+    """Import 10-500 keywords (pasted lines or uploaded CSV/TXT) and optionally auto-start sequential production."""
+    format_key = "detailed"
+    language = "hi"
+    cta_url = ""
+    granth_ref = "शिव पुराण एवं सनातन ऋषि परंपरा"
+    origin_context = "नेपाल बनाम इंडोनेशिया की प्राकृतिक उत्पत्ति"
+    auto_start = True
+    offline = False
+    rows: List[Dict[str, str]] = []
+
+    if request.content_type and "multipart/form-data" in request.content_type:
+        format_key = request.form.get("format_key", "detailed")
+        language = request.form.get("language", "hi")
+        cta_url = (request.form.get("cta_url") or "").strip()
+        granth_ref = (request.form.get("granth_ref") or granth_ref).strip()
+        origin_context = (request.form.get("origin_context") or origin_context).strip()
+        auto_start = request.form.get("auto_start", "true").lower() in ("true", "1", "yes", "on")
+        offline = request.form.get("offline", "false").lower() in ("true", "1", "yes")
+        file = request.files.get("file")
+        if file:
+            raw_text = file.read().decode("utf-8-sig", errors="ignore")
+            if file.filename and file.filename.lower().endswith(".csv"):
+                reader = csv.DictReader(io.StringIO(raw_text))
+                if reader.fieldnames and any(h.strip().lower() in ("topic", "keyword", "keywords", "title") for h in reader.fieldnames):
+                    for r in reader:
+                        norm = {k.strip().lower(): (v or "").strip() for k, v in r.items() if k}
+                        t = norm.get("topic") or norm.get("keyword") or norm.get("keywords") or norm.get("title") or ""
+                        if t:
+                            rows.append(norm | {"topic": t})
+                else:
+                    for line in raw_text.splitlines():
+                        t = line.split(",")[0].strip().strip('"')
+                        if t and t.lower() not in ("topic", "keyword", "keywords"):
+                            rows.append({"topic": t})
+            else:
+                for line in raw_text.splitlines():
+                    t = line.strip()
+                    if t:
+                        rows.append({"topic": t})
+    else:
+        data = request.get_json(force=True, silent=True) or {}
+        format_key = data.get("format_key", "detailed")
+        language = data.get("language", "hi")
+        cta_url = (data.get("cta_url") or "").strip()
+        granth_ref = (data.get("granth_ref") or granth_ref).strip()
+        origin_context = (data.get("origin_context") or origin_context).strip()
+        auto_start = bool(data.get("auto_start", True))
+        offline = bool(data.get("offline", False))
+        kw_raw = data.get("keywords") or ""
+        if isinstance(kw_raw, list):
+            rows = [{"topic": str(k).strip()} for k in kw_raw if str(k).strip()]
+        else:
+            rows = [{"topic": line.strip()} for line in str(kw_raw).splitlines() if line.strip()]
+
+    if not rows:
+        return jsonify({"error": "Provide at least 1 keyword (one per line or CSV upload)."}), 400
+    if len(rows) > 500:
+        return jsonify({"error": "Max 500 keywords per batch upload."}), 400
+
+    created_ids: List[int] = []
+    for item in rows:
+        t = item["topic"]
+        fk = item.get("format") or item.get("format_key") or format_key
+        if fk not in VIDEO_FORMATS:
+            fk = format_key if format_key in VIDEO_FORMATS else "detailed"
+        lang = item.get("language") or language
+        pid = db.create_project(
+            {
+                "slug": slugify(t),
+                "topic": t,
+                "format_key": fk,
+                "language": lang,
+                "item_focus": item.get("item_focus") or t[:48],
+                "origin_context": item.get("origin_context") or origin_context,
+                "granth_ref": item.get("granth_ref") or granth_ref,
+                "cta_url": item.get("cta_url") or cta_url,
+                "privacy": "private",
+                "status": "Draft",
+                "current_stage": "topic_input",
+            }
+        )
+        _run_plan_stages(pid)
+        if auto_start:
+            enqueue_render(pid, offline_mode=offline)
+        created_ids.append(pid)
+
+    return jsonify(
+        {
+            "created_count": len(created_ids),
+            "project_ids": created_ids,
+            "auto_started": auto_start,
+            "queue_size": _render_queue.qsize(),
+        }
+    ), 201
+
+
+@app.route("/api/projects/queue/start", methods=["POST"])
+def api_start_all_drafts():
+    """Queue all Draft projects for sequential video production."""
+    drafts = [p for p in db.list_projects() if p.get("status") == "Draft"]
+    for p in reversed(drafts):
+        enqueue_render(p["id"], offline_mode=False)
+    return jsonify({"queued_count": len(drafts), "queue_size": _render_queue.qsize()})
 
 
 @app.route("/api/projects/<int:pid>/approve", methods=["POST"])
