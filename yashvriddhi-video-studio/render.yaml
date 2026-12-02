@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: yashvriddhi-video-studio
+    runtime: docker
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: STORAGE_DIR
+        value: /data
+      - key: BRAND_NAME
+        value: Yashvriddhi
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: PEXELS_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        sync: false
+      - key: SOCIAL_POST_WEBHOOK_URL
+        sync: false
+    disk:
+      name: yashvriddhi-storage
+      mountPath: /data
+      sizeGB: 10

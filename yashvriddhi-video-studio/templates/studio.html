@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ brand }} — Cloud Video Automation Studio</title>
+  <style>
+    :root {
+      --bg: #0F1419; --slate: #171F29; --slate-2: #1E2836; --border: #2C3849;
+      --saffron: #E67E22; --gold: #D4AF37; --ivory: #F5F2EB; --muted: #9BA7B4;
+      --green: #22C55E; --red: #EF4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Nirmala UI", "Noto Sans Devanagari", system-ui, sans-serif; background: var(--bg); color: var(--ivory); }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+      padding: 14px 24px; background: var(--slate); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 38px; height: 38px; border-radius: 50%; border: 2px solid var(--gold); object-fit: cover; }
+    .brand h1 { margin: 0; font-size: 18px; color: var(--gold); letter-spacing: .4px; }
+    .brand small { color: var(--muted); font-size: 12px; display: block; }
+    .chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; background: var(--slate-2); border: 1px solid rgba(212,175,55,.45); font-size: 12px; }
+    .chip img { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--gold); }
+    .btn { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--slate-2); color: var(--ivory); font-size: 13px; font-weight: 600; cursor: pointer; }
+    .btn:hover { filter: brightness(1.12); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-saffron { background: var(--saffron); border-color: var(--saffron); color: #111; }
+    .btn-gold { background: var(--gold); border-color: var(--gold); color: #111; }
+    .btn-green { background: #16A34A; border-color: #16A34A; color: #fff; }
+    .btn-red { background: #DC2626; border-color: #DC2626; color: #fff; }
+
+    .grid { display: grid; grid-template-columns: 340px 1fr; gap: 18px; max-width: 1560px; margin: 0 auto; padding: 18px 24px; }
+    @media (max-width: 1024px) { .grid { grid-template-columns: 1fr; } }
+    .panel { background: var(--slate); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .proj-item { padding: 12px; border-radius: 10px; background: var(--slate-2); border: 1px solid var(--border); margin-bottom: 10px; cursor: pointer; }
+    .proj-item.active, .proj-item:hover { border-color: var(--gold); }
+    .proj-item h4 { margin: 0 0 6px; font-size: 14px; }
+    .pill { font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 700; display: inline-block; }
+    .pill-gold { background: rgba(212,175,55,.16); color: var(--gold); border: 1px solid rgba(212,175,55,.4); }
+    .pill-green { background: rgba(34,197,94,.16); color: #4ADE80; border: 1px solid rgba(34,197,94,.4); }
+    .pill-red { background: rgba(239,68,68,.16); color: #F87171; border: 1px solid rgba(239,68,68,.4); }
+
+    .stage-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+    .stage-tab { font-size: 12px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--slate-2); color: var(--muted); cursor: pointer; }
+    .stage-tab.active { background: var(--gold); color: #111; border-color: var(--gold); font-weight: 700; }
+    .stage-box { background: var(--slate-2); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+    input, select, textarea { width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border); background: #0C1116; color: var(--ivory); font-family: inherit; font-size: 13px; }
+    textarea { min-height: 180px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    video, .thumb { width: 100%; max-height: 360px; border-radius: 10px; background: #000; border: 1px solid var(--border); object-fit: contain; }
+    .check { padding: 8px 10px; border-radius: 8px; margin-bottom: 6px; font-size: 13px; background: #10161D; border-left: 3px solid var(--border); }
+    .check.fail { border-left-color: var(--red); } .check.warn { border-left-color: var(--saffron); } .check.pass { border-left-color: var(--green); }
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.72); display: none; align-items: center; justify-content: center; z-index: 40; padding: 16px; }
+    .modal-bg.open { display: flex; }
+    .modal { background: var(--slate); border: 1px solid var(--gold); border-radius: 14px; padding: 20px; width: 100%; max-width: 560px; }
+    .toast { position: fixed; bottom: 20px; right: 20px; background: var(--slate-2); border: 1px solid var(--gold); padding: 12px 16px; border-radius: 10px; display: none; z-index: 50; }
+    a { color: var(--gold); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="/media/0/logo" alt="{{ brand }}" onerror="this.style.display='none'" />
+      <div>
+        <h1>{{ brand }} — Cloud Video Studio</h1>
+        <small>AIDA · Sanatan Heritage · 9 Editable Stages · Human OK Approval Gate</small>
+      </div>
+    </div>
+    <div class="row" style="margin:0">
+      <div class="chip">
+        <img src="/media/0/narrator" alt="{{ narrator.name }}" onerror="this.style.display='none'" />
+        <span><b>{{ narrator.hindi_name }}</b> · 🔒 {{ narrator.voice_hi }} ({{ narrator.tempo_rate }})</span>
+      </div>
+      <button class="btn btn-saffron" onclick="openNew()">+ New Video Project</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <aside class="panel">
+      <h3 style="margin:0 0 10px;color:var(--gold);font-size:14px">Content Queue & Direct Orders</h3>
+      <div id="projList">Loading...</div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
+      <h4 style="margin:0 0 8px;color:var(--saffron);font-size:13px">Landing Page Orders (<span id="orderCount">0</span>)</h4>
+      <div id="orderList" style="font-size:12px;color:var(--muted)">No direct orders yet.</div>
+    </aside>
+
+    <section class="panel" id="workspace">
+      <div style="text-align:center;padding:56px 16px;color:var(--muted)">
+        Select a project on the left or click <b>+ New Video Project</b> to start the 9-stage AIDA pipeline.
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-bg" id="newModal">
+    <div class="modal">
+      <h2 style="margin:0 0 10px;color:var(--gold);font-size:18px">Create Slim AIDA Video Project</h2>
+      <label>Focused Video Topic *</label>
+      <input id="nTopic" placeholder="e.g. नेपाल बनाम इंडोनेशिया 5 मुखी रुद्राक्ष का प्रामाणिक अंतर" />
+      <div class="two">
+        <div>
+          <label>Video Format</label>
+          <select id="nFormat">
+            <option value="detailed">Detailed (2:15–3:00 · 16:9 · Max 4 Points)</option>
+            <option value="short">Short (45–60s · 9:16 · Quick AIDA)</option>
+          </select>
+        </div>
+        <div>
+          <label>Language</label>
+          <select id="nLang">
+            <option value="hi">Hindi (हिन्दी)</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </div>
+      <label>Specific Item Focus</label>
+      <input id="nItem" value="5 Mukhi Nepali Rudraksha" />
+      <label>Origin / Regional Story Context</label>
+      <input id="nOrigin" value="Nepal vs Indonesia Rudraksha origin & natural structure" />
+      <label>Shastra / Granth Reference</label>
+      <input id="nGranth" value="शिव पुराण विद्येश्वर संहिता एवं सनातन ऋषि परंपरा" />
+      <div class="row" style="justify-content:flex-end">
+        <button class="btn" onclick="closeNew()">Cancel</button>
+        <button class="btn btn-gold" onclick="createProject()">Create & Generate AIDA Plan</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const STAGES = {{ stages | tojson }};
+let state = { projects: [], orders: [], selectedId: null, activeStage: "summary_and_chapter_outline" };
+
+function toast(m) {
+  const t = document.getElementById("toast");
+  t.textContent = m; t.style.display = "block";
+  setTimeout(() => t.style.display = "none", 4000);
+}
+function esc(s) { return String(s || "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+async function loadAll(selectFirst = false) {
+  const r = await fetch("/api/projects");
+  const d = await r.json();
+  state.projects = d.projects || [];
+  state.orders = d.orders || [];
+  document.getElementById("orderCount").textContent = state.orders.length;
+  document.getElementById("orderList").innerHTML = state.orders.length
+    ? state.orders.slice(0, 5).map(o => `<div style="margin-bottom:6px"><b>#${o.id}</b> ${esc(o.customer_name)} (${esc(o.phone)}) · ${esc(o.product_name)}</div>`).join("")
+    : "No direct orders yet.";
+
+  const list = document.getElementById("projList");
+  list.innerHTML = state.projects.length ? state.projects.map(p => `
+    <div class="proj-item ${state.selectedId === p.id ? 'active' : ''}" onclick="selectProj(${p.id})">
+      <h4>#${p.id} · ${esc(p.topic)}</h4>
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)">
+        <span>${esc(p.format_key)} · ${esc(p.language)}</span>
+        <span class="pill ${p.status === 'Approved' || p.status === 'Posted' ? 'pill-green' : (p.status === 'Rejected' || p.status === 'Failed' ? 'pill-red' : 'pill-gold')}">${esc(p.status)}</span>
+      </div>
+    </div>
+  `).join("") : `<div style="color:var(--muted);font-size:13px">No projects yet.</div>`;
+
+  if (selectFirst && state.projects.length) selectProj(state.projects[0].id);
+  else if (state.selectedId) renderWorkspace();
+}
+
+function selectProj(id) {
+  state.selectedId = id;
+  renderWorkspace();
+  loadAll(false);
+}
+
+function setStage(sid) { state.activeStage = sid; renderWorkspace(); }
+
+function renderWorkspace() {
+  const p = state.projects.find(x => x.id === state.selectedId);
+  if (!p) return;
+  const ws = document.getElementById("workspace");
+  const tabs = STAGES.map(s => `<button class="stage-tab ${state.activeStage === s.id ? 'active' : ''}" onclick="setStage('${s.id}')">${esc(s.title)}</button>`).join("");
+
+  let body = "";
+  const st = state.activeStage;
+  if (st === "topic_input") {
+    body = `
+      <label>Topic</label><input id="eTopic" value="${esc(p.topic)}" />
+      <div class="two">
+        <div><label>Format</label><select id="eFmt"><option value="detailed" ${p.format_key==='detailed'?'selected':''}>Detailed (135-180s)</option><option value="short" ${p.format_key==='short'?'selected':''}>Short (45-60s)</option></select></div>
+        <div><label>Language</label><select id="eLang"><option value="hi" ${p.language==='hi'?'selected':''}>Hindi</option><option value="en" ${p.language==='en'?'selected':''}>English</option></select></div>
+      </div>
+      <label>Item Focus</label><input id="eItem" value="${esc(p.item_focus)}" />
+      <label>Origin / Story Context</label><input id="eOrigin" value="${esc(p.origin_context)}" />
+      <label>Shastra / Granth Reference</label><input id="eGranth" value="${esc(p.granth_ref)}" />
+      <div class="row">
+        <button class="btn btn-gold" onclick="saveStage(${p.id}, 'topic_input')">Save Topic</button>
+        <button class="btn btn-saffron" onclick="runPlan(${p.id})">Re-Generate AIDA Outline, Script & Storyboard</button>
+      </div>`;
+  } else if (st === "summary_and_chapter_outline") {
+    body = `
+      <label>Slim Summary & Chapter Outline JSON (Max 4 Talking Points)</label>
+      <textarea id="eOutline">${esc(JSON.stringify(p.outline_json || {}, null, 2))}</textarea>
+      <label>Overflow Ideas for Next-Video Series (Keeps Current Video Calm & Focused)</label>
+      <textarea id="eOverflow" style="min-height:90px">${esc(JSON.stringify(p.next_video_ideas_json || [], null, 2))}</textarea>
+      <div class="row"><button class="btn btn-gold" onclick="saveStage(${p.id}, 'summary_and_chapter_outline')">Save Outline & Overflow Ideas</button></div>`;
+  } else if (st === "script") {
+    body = `
+      <label>Editable AIDA Script JSON (Attention → Interest → Desire → Action)</label>
+      <textarea id="eScript" style="min-height:280px">${esc(JSON.stringify(p.script_json || {}, null, 2))}</textarea>
+      <div class="row"><button class="btn btn-gold" onclick="saveStage(${p.id}, 'script')">Save Script</button></div>`;
+  } else if (st === "storyboard") {
+    body = `
+      <label>Editable Storyboard JSON (Story Beats · Visual Modes · VFX Pan/Tilt/Push-In · Subtle SFX Specs)</label>
+      <textarea id="eStoryboard" style="min-height:300px">${esc(JSON.stringify(p.storyboard_json || {}, null, 2))}</textarea>
+      <div class="row">
+        <button class="btn btn-gold" onclick="saveStage(${p.id}, 'storyboard')">Save Storyboard</button>
+        <button class="btn btn-saffron" onclick="runRender(${p.id})">▶ Render Voiceover + VFX/SFX Video + Proofread</button>
+      </div>`;
+  } else if (st === "voiceover_and_visuals") {
+    body = `
+      <p style="font-size:13px;color:var(--muted)">Locked narrator voice with calm tempo, subtle room warmth, auto-ducked ambience, and story-synced visuals.</p>
+      <textarea readonly style="min-height:130px">${esc(JSON.stringify(p.media_manifest_json || {status: "Not rendered yet"}, null, 2))}</textarea>
+      <div class="row"><button class="btn btn-saffron" onclick="runRender(${p.id})">Run / Re-Run Voiceover, Visuals & Video Assembly</button></div>`;
+  } else if (st === "assembled_video_preview") {
+    body = p.video_path ? `
+      <div class="two">
+        <video controls src="/media/${p.id}/video?t=${Date.now()}"></video>
+        <img class="thumb" src="/media/${p.id}/thumb?t=${Date.now()}" alt="Thumbnail" />
+      </div>
+      <label>Editable Post Metadata & Landing Page CTA</label>
+      <textarea id="eMeta" style="min-height:140px">${esc(p.metadata_text || "")}</textarea>
+      <div class="row">
+        <button class="btn btn-gold" onclick="saveStage(${p.id}, 'assembled_video_preview')">Save Metadata</button>
+        <a class="btn" href="/go/${esc(p.slug)}" target="_blank">🔗 Open Post-Click Landing Page (/go/${esc(p.slug)})</a>
+      </div>` : `<div style="color:var(--muted)">Not rendered yet. Click Render in Storyboard or Voiceover stage.</div>`;
+  } else if (st === "automated_proofreading") {
+    const rep = p.proof_report_json;
+    const checks = rep && rep.checks ? rep.checks.map(c => `<div class="check ${esc(c.level)}"><b>[${esc(c.level.toUpperCase())} · ${esc(c.area)}]</b> ${esc(c.name)} ${c.detail ? `<div style="font-size:12px;color:var(--muted)">${esc(c.detail)}</div>` : ""}</div>`).join("") : `<div style="color:var(--muted)">Run render first to generate proofreading report.</div>`;
+    body = `${checks}<label>Reviewer Proofreading Notes</label><input id="eProofNotes" value="${esc(p.proof_notes || '')}" /><div class="row"><button class="btn btn-gold" onclick="saveStage(${p.id}, 'automated_proofreading')">Save Proof Notes</button></div>`;
+  } else if (st === "human_final_approval") {
+    body = `
+      <p style="font-size:13px"><b>Human Final Approval Gate:</b> Auto-posting in Stage 9 stays strictly blocked until you explicitly approve with <b>OK</b>.</p>
+      <p style="font-size:13px">Current Decision: <b>${esc(p.approval_decision || "Pending")}</b> ${p.approved_at ? `(${esc(p.approved_at)})` : ""}</p>
+      <label>Reviewer Approval / Rejection Note</label>
+      <input id="eAppNote" value="${esc(p.reviewer_note || '')}" placeholder="e.g. OK — Shastra context & calm tone verified" />
+      <div class="row">
+        <button class="btn btn-green" onclick="approveProj(${p.id}, 'OK')">✅ Final Approval (OK)</button>
+        <button class="btn btn-red" onclick="approveProj(${p.id}, 'REJECT')">❌ Reject & Request Edits</button>
+      </div>`;
+  } else if (st === "auto_posting") {
+    const locked = !(p.status === "Approved" && p.approval_decision === "OK");
+    body = `
+      <p style="font-size:13px;color:var(--muted)">Non-editable automated posting stage. Requires Human Approval = <b>OK</b>.</p>
+      <div class="two">
+        <div><label>Privacy</label><select id="pPriv"><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select></div>
+        <div><label>Schedule UTC (optional)</label><input id="pSched" placeholder="2026-12-06T09:00:00Z" /></div>
+      </div>
+      <div class="row">
+        <button class="btn btn-saffron" ${locked ? "disabled" : ""} onclick="autoPost(${p.id})">🚀 Auto-Post Now ${locked ? "(Locked until OK)" : ""}</button>
+      </div>
+      ${p.posting_result_json ? `<label>Posting Output</label><textarea readonly>${esc(JSON.stringify(p.posting_result_json, null, 2))}</textarea>` : ""}`;
+  }
+
+  ws.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+      <div>
+        <h2 style="margin:0;font-size:18px;color:var(--gold)">#${p.id} · ${esc(p.topic)}</h2>
+        <div style="font-size:12px;color:var(--muted)">Landing Page: <a href="/go/${esc(p.slug)}" target="_blank">/go/${esc(p.slug)}</a> · ${esc(p.progress || "")}</div>
+      </div>
+      <div class="row" style="margin:0">
+        <span class="pill pill-gold">${esc(p.status)}</span>
+        <button class="btn btn-saffron" onclick="runRender(${p.id})">▶ Render & Proofread</button>
+      </div>
+    </div>
+    ${p.error ? `<div class="check fail"><b>Error:</b> ${esc(p.error)}</div>` : ""}
+    <div class="stage-tabs">${tabs}</div>
+    <div class="stage-box">${body}</div>
+  `;
+}
+
+async function createProject() {
+  const topic = document.getElementById("nTopic").value.trim();
+  if (!topic) return toast("Enter a focused topic");
+  const r = await fetch("/api/projects", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      topic, format_key: document.getElementById("nFormat").value,
+      language: document.getElementById("nLang").value,
+      item_focus: document.getElementById("nItem").value.trim(),
+      origin_context: document.getElementById("nOrigin").value.trim(),
+      granth_ref: document.getElementById("nGranth").value.trim(),
+      auto_plan: true
+    })
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Failed");
+  closeNew(); toast("Project created with AIDA Outline, Script & Storyboard!");
+  state.selectedId = d.project.id; state.activeStage = "summary_and_chapter_outline";
+  await loadAll(false);
+}
+
+async function saveStage(id, st) {
+  let body = {};
+  try {
+    if (st === "topic_input") body = { topic: document.getElementById("eTopic").value, format_key: document.getElementById("eFmt").value, language: document.getElementById("eLang").value, item_focus: document.getElementById("eItem").value, origin_context: document.getElementById("eOrigin").value, granth_ref: document.getElementById("eGranth").value };
+    else if (st === "summary_and_chapter_outline") body = { outline_json: JSON.parse(document.getElementById("eOutline").value), next_video_ideas_json: JSON.parse(document.getElementById("eOverflow").value) };
+    else if (st === "script") body = { script_json: JSON.parse(document.getElementById("eScript").value) };
+    else if (st === "storyboard") body = { storyboard_json: JSON.parse(document.getElementById("eStoryboard").value) };
+    else if (st === "assembled_video_preview") body = { metadata_text: document.getElementById("eMeta").value };
+    else if (st === "automated_proofreading") body = { proof_notes: document.getElementById("eProofNotes").value };
+  } catch (e) { return toast("Invalid JSON: " + e.message); }
+  const r = await fetch(`/api/projects/${id}/stage/${st}`, { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) });
+  if (!r.ok) return toast("Save failed");
+  toast("Stage saved!"); loadAll(false);
+}
+
+async function runPlan(id) {
+  const r = await fetch(`/api/projects/${id}/run/plan`, { method: "POST" });
+  if (!r.ok) return toast("Plan failed");
+  toast("AIDA Outline, Script & Storyboard regenerated!"); loadAll(false);
+}
+
+async function runRender(id) {
+  const r = await fetch(`/api/projects/${id}/run/render`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({}) });
+  if (!r.ok) return toast("Render start failed");
+  toast("Rendering started (Voiceover + VFX + Auto-Ducked SFX + Proofread)..."); loadAll(false);
+}
+
+async function approveProj(id, decision) {
+  const note = document.getElementById("eAppNote").value.trim();
+  const r = await fetch(`/api/projects/${id}/approve`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ decision, note }) });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Blocked");
+  toast(decision === "OK" ? "Approved (OK)! Stage 9 Auto-Posting is now unlocked." : "Marked Rejected.");
+  loadAll(false);
+}
+
+async function autoPost(id) {
+  const r = await fetch(`/api/projects/${id}/post`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ privacy: document.getElementById("pPriv").value, publish_at: document.getElementById("pSched").value.trim() }) });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Post failed");
+  toast("Auto-posted successfully!"); loadAll(false);
+}
+
+function openNew() { document.getElementById("newModal").classList.add("open"); }
+function closeNew() { document.getElementById("newModal").classList.remove("open"); }
+
+setInterval(() => { if (state.projects.some(p => p.status === "Processing")) loadAll(false); }, 4000);
+loadAll(true);
+</script>
+</body>
+</html>

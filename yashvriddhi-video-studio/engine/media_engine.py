@@ -1,0 +1,343 @@
+"""Stage 5: Locked Slow-Tempo Voiceover, Story-Synced Visuals (Stock/AI/Layered), and Subtle SFX Bank."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import random
+import re
+import struct
+import subprocess
+import wave
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+from PIL import Image, ImageDraw, ImageFilter
+
+from config import AppConfig, SFX_DIR, VIDEO_FORMATS, find_ffmpeg
+
+
+# ---------------------------------------------------------------------------
+# Subtle Non-Intrusive SFX Bank (Refined & Respectful)
+# ---------------------------------------------------------------------------
+
+def ensure_sfx_bank() -> Dict[str, Path]:
+    """Generate subtle, refined WAV SFX once inside assets/sfx/."""
+    SFX_DIR.mkdir(parents=True, exist_ok=True)
+    whoosh_p = SFX_DIR / "soft_whoosh.wav"
+    pulse_p = SFX_DIR / "chapter_pulse.wav"
+    amb_p = SFX_DIR / "calm_ambience.wav"
+
+    sr = 44100
+
+    if not whoosh_p.exists():
+        dur = 0.48
+        n = int(sr * dur)
+        rng = random.Random(42)
+        lp = 0.0
+        with wave.open(str(whoosh_p), "w") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            buf = bytearray()
+            for i in range(n):
+                t = i / sr
+                env = math.sin(math.pi * (t / dur)) ** 2
+                # Warm low-pass filtered air swell (non-intrusive)
+                white = rng.uniform(-1.0, 1.0)
+                lp = 0.94 * lp + 0.06 * white
+                val = int(max(-1.0, min(1.0, lp * env * 0.45)) * 32767)
+                buf.extend(struct.pack("<hh", val, val))
+            wf.writeframes(bytes(buf))
+
+    if not pulse_p.exists():
+        dur = 0.85
+        n = int(sr * dur)
+        with wave.open(str(pulse_p), "w") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            buf = bytearray()
+            for i in range(n):
+                t = i / sr
+                env = min(1.0, t / 0.08) * math.exp(-3.4 * t)
+                sig = (0.65 * math.sin(2 * math.pi * 72.0 * t) + 0.35 * math.sin(2 * math.pi * 108.0 * t)) * env * 0.42
+                val = int(max(-1.0, min(1.0, sig)) * 32767)
+                buf.extend(struct.pack("<hh", val, val))
+            wf.writeframes(bytes(buf))
+
+    if not amb_p.exists():
+        dur = 20.0
+        n = int(sr * dur)
+        with wave.open(str(amb_p), "w") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            buf = bytearray()
+            for i in range(n):
+                t = i / sr
+                fade = min(1.0, t / 1.5) * min(1.0, (dur - t) / 1.5)
+                lfo = 0.86 + 0.14 * math.sin(2 * math.pi * 0.18 * t)
+                # Warm meditative tanpura-style ambient bed (C-G-C-E)
+                sig = (
+                    0.36 * math.sin(2 * math.pi * 130.81 * t)
+                    + 0.24 * math.sin(2 * math.pi * 196.00 * t)
+                    + 0.16 * math.sin(2 * math.pi * 261.63 * t)
+                    + 0.08 * math.sin(2 * math.pi * 329.63 * t + 0.3)
+                ) * 0.24 * fade * lfo
+                val = int(max(-1.0, min(1.0, sig)) * 32767)
+                buf.extend(struct.pack("<hh", val, val))
+            wf.writeframes(bytes(buf))
+
+    return {"soft_whoosh": whoosh_p, "chapter_pulse": pulse_p, "calm_ambience": amb_p}
+
+
+# ---------------------------------------------------------------------------
+# Voiceover (Locked Slow Tempo with Natural Pauses)
+# ---------------------------------------------------------------------------
+
+def probe_audio_duration(path: Path, ffmpeg_exe: str) -> float:
+    proc = subprocess.run([ffmpeg_exe, "-i", str(path)], capture_output=True, text=True, encoding="utf-8", errors="ignore")
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr)
+    if m:
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    return 12.0
+
+
+async def _edge_tts_save(text: str, voice: str, rate: str, pitch: str, out_mp3: Path, retries: int = 3) -> None:
+    import edge_tts  # type: ignore
+
+    last_exc: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            comm = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch)
+            await comm.save(str(out_mp3))
+            if out_mp3.exists() and out_mp3.stat().st_size > 1000:
+                return
+        except Exception as exc:
+            last_exc = exc
+        if attempt < retries:
+            await asyncio.sleep(1.4 * attempt)
+    if last_exc:
+        raise last_exc
+
+
+def _offline_calm_wav(duration: float, out_wav: Path) -> None:
+    sr = 44100
+    n = int(max(3.5, duration) * sr)
+    with wave.open(str(out_wav), "w") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        buf = bytearray()
+        for i in range(n):
+            t = i / sr
+            env = min(1.0, t / 0.3) * min(1.0, (duration - t) / 0.35)
+            sig = 0.06 * env * math.sin(2 * math.pi * 196.0 * t)
+            buf.extend(struct.pack("<h", int(max(-1.0, min(1.0, sig)) * 32767)))
+        wf.writeframes(bytes(buf))
+
+
+def generate_voiceovers(
+    scenes: List[Dict[str, Any]],
+    audio_dir: Path,
+    language: str,
+    cfg: AppConfig,
+    offline_mode: bool = False,
+) -> List[Tuple[Path, float]]:
+    """Generate slow-tempo locked narrator audio with natural 0.65s pauses."""
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg_exe = find_ffmpeg()
+    voice = cfg.narrator.voice_for(language)
+    rate = cfg.narrator.tempo_rate
+    pitch = cfg.narrator.pitch
+    results: List[Tuple[Path, float]] = []
+
+    for idx, scene in enumerate(scenes, start=1):
+        text = (scene.get("narration") or scene.get("subtitle") or "").strip()
+        raw_mp3 = audio_dir / f"scene_{idx:02d}_raw.mp3"
+        raw_wav = audio_dir / f"scene_{idx:02d}_raw.wav"
+        norm_wav = audio_dir / f"scene_{idx:02d}.wav"
+
+        src: Path | None = None
+        if raw_mp3.exists() and raw_mp3.stat().st_size > 1000:
+            src = raw_mp3
+        elif not offline_mode and cfg.elevenlabs_api_key and cfg.elevenlabs_voice_id:
+            try:
+                import requests  # type: ignore
+
+                resp = requests.post(
+                    f"https://api.elevenlabs.io/v1/text-to-speech/{cfg.elevenlabs_voice_id}",
+                    headers={"xi-api-key": cfg.elevenlabs_api_key, "Content-Type": "application/json"},
+                    json={"text": text, "model_id": "eleven_multilingual_v2", "voice_settings": {"stability": 0.65, "similarity_boost": 0.8}},
+                    timeout=60,
+                )
+                resp.raise_for_status()
+                raw_mp3.write_bytes(resp.content)
+                src = raw_mp3
+            except Exception as exc:
+                print(f"[Voice] ElevenLabs failed on scene {idx}: {exc}")
+
+        if src is None and not offline_mode:
+            try:
+                asyncio.run(_edge_tts_save(text, voice, rate, pitch, raw_mp3))
+                src = raw_mp3
+            except Exception as exc:
+                print(f"[Voice] edge-tts fallback on scene {idx}: {exc}")
+
+        if src is None:
+            est = float(scene.get("target_duration_sec", 14))
+            _offline_calm_wav(est, raw_wav)
+            src = raw_wav
+
+        # Natural 0.65s calm pause + subtle warm room tone
+        subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-i",
+                str(src),
+                "-af",
+                "aecho=0.8:0.88:24:0.10,apad=pad_dur=0.65",
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                str(norm_wav),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        dur = max(3.5, probe_audio_duration(norm_wav, ffmpeg_exe))
+        results.append((norm_wav, dur))
+
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Story-Synced Visuals (Pexels Stock API -> Gemini Imagen -> Layered Yashvriddhi Art)
+# ---------------------------------------------------------------------------
+
+def _fit_cover(img: Image.Image, res: Tuple[int, int]) -> Image.Image:
+    tw, th = res
+    iw, ih = img.size
+    scale = max(tw / iw, th / ih)
+    nw, nh = int(round(iw * scale)), int(round(ih * scale))
+    r = img.resize((nw, nh), Image.Resampling.LANCZOS)
+    return r.crop(((nw - tw) // 2, (nh - th) // 2, (nw + tw) // 2, (nh + th) // 2)).convert("RGB")
+
+
+def _fetch_pexels_photo(query: str, out_path: Path, res: Tuple[int, int], api_key: str) -> bool:
+    import requests  # type: ignore
+
+    orientation = "portrait" if res[1] > res[0] else "landscape"
+    try:
+        r = requests.get(
+            "https://api.pexels.com/v1/search",
+            headers={"Authorization": api_key},
+            params={"query": query, "per_page": 1, "orientation": orientation},
+            timeout=15,
+        )
+        r.raise_for_status()
+        photos = r.json().get("photos") or []
+        if not photos:
+            return False
+        img_url = photos[0]["src"]["large2x"]
+        img_resp = requests.get(img_url, timeout=20)
+        img_resp.raise_for_status()
+        _fit_cover(Image.open(BytesIO(img_resp.content)), res).save(out_path)
+        return True
+    except Exception:
+        return False
+
+
+def _render_layered_yashvriddhi_scene(scene: Dict[str, Any], out_path: Path, res: Tuple[int, int], seed: int) -> None:
+    """Render Dark Slate / Matte Black + Saffron + Antique Gold layered depth visual (foreground/midground/background)."""
+    w, h = res
+    rng = random.Random(seed * 9973)
+
+    # Background: Dark slate / matte black subtle vertical gradient
+    img = Image.new("RGB", (w, h), (15, 20, 25))
+    px = img.load()
+    for y in range(h):
+        t = y / max(1, h - 1)
+        r = int(14 + 14 * t)
+        g = int(18 + 14 * t)
+        b = int(24 + 16 * (1 - t))
+        for x in range(w):
+            px[x, y] = (r, g, b)
+
+    canvas = img.convert("RGBA")
+
+    # Midground: Warm saffron + antique gold rim-light halo
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    cx, cy = w // 2, int(h * 0.44)
+    rad = int(min(w, h) * 0.38)
+    saffron = (230, 126, 34)
+    gold = (212, 175, 55)
+    gd.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(*saffron, 42))
+    gd.ellipse((cx - int(rad * 0.65), cy - int(rad * 0.65), cx + int(rad * 0.65), cy + int(rad * 0.65)), fill=(*gold, 52))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(32, min(w, h) // 20)))
+    canvas = Image.alpha_composite(canvas, glow)
+
+    # Distant Himalayan / sacred silhouette horizon for depth separation
+    horizon = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(horizon)
+    base_y = int(h * 0.72)
+    pts = [(0, h), (0, base_y)]
+    steps = 8
+    for i in range(1, steps):
+        mx = int(w * i / steps)
+        my = base_y - rng.randint(25, int(h * 0.14))
+        pts.append((mx, my))
+    pts.extend([(w, base_y), (w, h)])
+    hd.polygon(pts, fill=(10, 14, 19, 210))
+    canvas = Image.alpha_composite(canvas, horizon)
+
+    # Sacred geometric antique-gold rings + refined center emblem
+    d = ImageDraw.Draw(canvas)
+    for mult, alpha in [(0.27, 70), (0.22, 120), (0.16, 170)]:
+        rr = int(min(w, h) * mult)
+        d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=(*gold, alpha), width=2)
+
+    # Foreground: Subtle antique-gold floating energy particles (restraint rule)
+    for _ in range(95):
+        sx, sy = rng.randint(0, w - 1), rng.randint(0, h - 1)
+        sr = rng.choice([1, 1, 2, 2, 3])
+        col = (*gold, rng.randint(85, 210)) if rng.random() > 0.35 else (*saffron, rng.randint(70, 175))
+        d.ellipse((sx - sr, sy - sr, sx + sr, sy + sr), fill=col)
+
+    # Bottom contrast scrim for safe-zone subtitles
+    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(scrim)
+    start_y = int(h * 0.64)
+    for y in range(start_y, h):
+        a = int(205 * ((y - start_y) / max(1, h - start_y)))
+        sd.line((0, y, w, y), fill=(9, 12, 16, a))
+    canvas = Image.alpha_composite(canvas, scrim)
+    canvas.convert("RGB").save(out_path, quality=94)
+
+
+def generate_visuals(
+    scenes: List[Dict[str, Any]],
+    images_dir: Path,
+    format_key: str,
+    cfg: AppConfig,
+    offline_mode: bool = False,
+) -> List[Path]:
+    images_dir.mkdir(parents=True, exist_ok=True)
+    res = VIDEO_FORMATS[format_key]["resolution"]
+    paths: List[Path] = []
+
+    for idx, scene in enumerate(scenes, start=1):
+        out_p = images_dir / f"scene_{idx:02d}.png"
+        ok = False
+        if not offline_mode and cfg.pexels_api_key and scene.get("visual_mode") == "stock_footage":
+            ok = _fetch_pexels_photo(scene.get("stock_query") or "Himalayan mountains", out_p, res, cfg.pexels_api_key)
+        if not ok:
+            _render_layered_yashvriddhi_scene(scene, out_p, res, seed=idx)
+        paths.append(out_p)
+
+    return paths

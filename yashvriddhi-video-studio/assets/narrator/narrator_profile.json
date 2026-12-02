@@ -1,0 +1,12 @@
+{
+  "name": "Rahul Vats",
+  "hindi_name": "राहुल वत्स",
+  "role": "Yashvriddhi Sanatan & Vedic Heritage Guide",
+  "voice_locked": true,
+  "voice_hi": "hi-IN-MadhurNeural",
+  "voice_en": "en-IN-PrabhatNeural",
+  "tempo_rate": "-6%",
+  "pitch": "-2Hz",
+  "portrait_rel": "assets/narrator/narrator_portrait.png",
+  "voice_sample_rel": "assets/narrator/voice_sample_ref.wav"
+}

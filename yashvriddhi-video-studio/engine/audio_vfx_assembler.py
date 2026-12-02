@@ -1,0 +1,393 @@
+"""Stage 6: FFmpeg VFX Cinematography (Pan/Tilt/Push-In, Warm Rim Glow), Subtle SFX + Auto-Ducking, & Narrator Thumbnail."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+from PIL import Image, ImageDraw
+
+from config import ASSETS_DIR, AppConfig, VIDEO_FORMATS, find_ffmpeg, subtitle_font_name
+from engine.media_engine import ensure_sfx_bank
+
+
+def _run_ff(cmd: List[str], cwd: Path | None = None) -> None:
+    proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8", errors="ignore")
+    if proc.returncode != 0:
+        tail = "\n".join(proc.stderr.splitlines()[-20:])
+        raise RuntimeError(f"FFmpeg error:\n{tail}")
+
+
+def _camera_vfx_filter(camera_move: str, frames: int, w: int, h: int, fps: int) -> str:
+    """Implement slow_pan, tilt, and gentle_push_in_zoom with warm rim-light tone."""
+    frames = max(2, frames)
+    step = round(0.10 / frames, 6)
+    if camera_move == "slow_pan":
+        z = "1.12"
+        x = f"(iw-iw/zoom)*(on/{frames})"
+        y = "ih/2-(ih/zoom/2)"
+    elif camera_move == "tilt":
+        z = "1.12"
+        x = "iw/2-(iw/zoom/2)"
+        y = f"(ih-ih/zoom)*(on/{frames})"
+    else:  # gentle_push_in_zoom
+        z = f"min(1.10,1.0+on*{step})"
+        x = "iw/2-(iw/zoom/2)"
+        y = "ih/2-(ih/zoom/2)"
+
+    return (
+        f"scale={int(w * 1.22)}:{int(h * 1.22)}:force_original_aspect_ratio=increase,"
+        f"crop={int(w * 1.22)}:{int(h * 1.22)},"
+        f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={w}x{h}:fps={fps},"
+        f"eq=contrast=1.04:saturation=1.06,"
+        f"format=yuv420p"
+    )
+
+
+def _circular_badge(src: Path, dst: Path, size: int, ring_rgb: Tuple[int, int, int] = (212, 175, 55)) -> Path:
+    im = Image.open(src).convert("RGBA")
+    pw, ph = im.size
+    side = min(pw, ph)
+    im = im.crop(((pw - side) // 2, (ph - side) // 2, (pw + side) // 2, (ph + side) // 2))
+    im = im.resize((size, size), Image.Resampling.LANCZOS)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse((4, 4, size - 4, size - 4), fill=240)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(im, (0, 0), mask)
+    ImageDraw.Draw(out).ellipse((3, 3, size - 4, size - 4), outline=(*ring_rgb, 240), width=5)
+    out.save(dst)
+    return dst
+
+
+def _ass_time(sec: float) -> str:
+    sec = max(0.0, sec)
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = int(sec % 60)
+    cs = min(99, int(round((sec - int(sec)) * 100)))
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def _build_safe_zone_ass(
+    scenes: List[Dict[str, Any]],
+    durations: List[float],
+    ass_path: Path,
+    res: Tuple[int, int],
+    xfade: float,
+) -> Tuple[Path, List[Tuple[float, str]], List[Tuple[float, str]]]:
+    """Generate safe-zone subtitles, AIDA chapter banners, Shastra overlays, chapter timestamps, and SFX cue points."""
+    w, h = res
+    is_vert = h > w
+    font = subtitle_font_name()
+    sub_size = 58 if is_vert else 52
+    banner_size = 34 if is_vert else 36
+    # Safe zones (keep clear of YouTube Shorts right/bottom UI & 16:9 scrub bar)
+    margin_v = 290 if is_vert else 82
+    margin_lr = 86 if is_vert else 120
+    max_chars = 25 if is_vert else 44
+
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {w}
+PlayResY: {h}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,{font},{sub_size},&H00EBF2F5,&H0037AFD4,&H00000000,&H960F1419,-1,0,0,0,100,100,0,0,1,4.2,2.0,2,{margin_lr},{margin_lr},{margin_v},1
+Style: Banner,{font},{banner_size},&H0037AFD4,&H00FFFFFF,&H00000000,&HD20F1419,-1,0,0,0,100,100,0,0,3,10,0,7,48,48,46,1
+Style: Shastra,{font},30,&H00227EE6,&H00FFFFFF,&H00000000,&HC80F1419,-1,0,0,0,100,100,0,0,3,8,0,9,48,48,46,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    events: List[str] = []
+    chapters: List[Tuple[float, str]] = []
+    sfx_cues: List[Tuple[float, str]] = []
+    seen_ch = set()
+    cursor = 0.0
+
+    for idx, (scene, dur) in enumerate(zip(scenes, durations)):
+        ch = scene.get("chapter", 1)
+        ch_title = (scene.get("chapter_title") or f"Chapter {ch}").strip()
+        if ch not in seen_ch:
+            seen_ch.add(ch)
+            chapters.append((0.0 if not chapters else cursor, ch_title))
+
+        # SFX transition cue
+        entry_sfx = (scene.get("sfx_spec") or {}).get("entry_sfx", "none")
+        if idx > 0 and entry_sfx in ("subtle_soft_whoosh", "gentle_low_end_pulse"):
+            sfx_cues.append((max(0.0, cursor - 0.1), entry_sfx))
+
+        # Top-left AIDA/Chapter banner (first 4.2s)
+        banner = (scene.get("on_screen_banner") or ch_title).strip()
+        if banner:
+            safe_b = banner.replace("\n", " ").replace("{", "(").replace("}", ")")
+            events.append(f"Dialogue: 1,{_ass_time(cursor + 0.15)},{_ass_time(min(cursor + dur - 0.2, cursor + 4.3))},Banner,,0,0,0,,{{\\fad(250,300)}}{safe_b}")
+
+        # Top-right Shastra / Reference overlay pill
+        shastra = (scene.get("shastra_overlay") or "").strip()
+        if shastra:
+            safe_sh = shastra.replace("\n", " ").replace("{", "(").replace("}", ")")
+            events.append(f"Dialogue: 1,{_ass_time(cursor + 0.4)},{_ass_time(cursor + dur - 0.3)},Shastra,,0,0,0,,{{\\fad(250,250)}}📜 {safe_sh}")
+
+        # Bottom safe-zone subtitles
+        text = (scene.get("subtitle") or scene.get("narration") or "").strip()
+        words = text.split()
+        chunks: List[str] = []
+        buf: List[str] = []
+        for wd in words:
+            if buf and len(" ".join(buf)) + len(wd) + 1 > max_chars:
+                chunks.append(" ".join(buf))
+                buf = [wd]
+            else:
+                buf.append(wd)
+        if buf:
+            chunks.append(" ".join(buf))
+
+        if chunks:
+            usable = max(0.8, dur - 0.35)
+            total_c = sum(len(c) for c in chunks) or 1
+            sc = cursor + 0.12
+            for chunk in chunks:
+                pd = usable * (len(chunk) / total_c)
+                safe_t = chunk.replace("{", "(").replace("}", ")")
+                events.append(f"Dialogue: 0,{_ass_time(sc)},{_ass_time(min(cursor + dur - 0.1, sc + pd))},Default,,0,0,0,,{safe_t}")
+                sc += pd
+
+        cursor += max(0.5, dur - xfade) if idx < len(scenes) - 1 else dur
+
+    ass_path.write_text(header + "\n".join(events) + "\n", encoding="utf-8-sig")
+    return ass_path, chapters, sfx_cues
+
+
+def assemble_video_and_thumbnail(
+    storyboard: Dict[str, Any],
+    image_paths: List[Path],
+    audio_items: List[Tuple[Path, float]],
+    format_key: str,
+    out_dir: Path,
+    cfg: AppConfig,
+) -> Dict[str, Any]:
+    """Assemble full video with VFX camera motion, subtle SFX + sidechain auto-ducking, safe-zone ASS, and narrator thumbnail."""
+    ffmpeg = find_ffmpeg()
+    res = VIDEO_FORMATS[format_key]["resolution"]
+    w, h = res
+    fps = 30
+    xfade = 0.45
+    work = out_dir / "_work"
+    clips_dir = work / "clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+
+    sfx = ensure_sfx_bank()
+    scenes = storyboard["scenes"]
+    durations = [d for _, d in audio_items]
+
+    # 1. Render per-scene VFX clips (pan/tilt/push-in + AI avatar medallion on narrator scenes)
+    clips: List[Path] = []
+    host_badge = None
+    if cfg.narrator.portrait_path.exists():
+        host_badge = _circular_badge(cfg.narrator.portrait_path, work / "_narrator_host.png", size=175 if h > w else 200)
+
+    for idx, (scene, img_p, (aud_p, dur)) in enumerate(zip(scenes, image_paths, audio_items), start=1):
+        cam = (scene.get("vfx_spec") or {}).get("camera_movement", "gentle_push_in_zoom")
+        frames = max(fps, int(round(dur * fps)))
+        vf = _camera_vfx_filter(cam, frames, w, h, fps)
+        clip_p = clips_dir / f"clip_{idx:02d}.mp4"
+
+        if scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
+            pad_x = 44
+            pad_y = 350 if h > w else 155
+            _run_ff(
+                [
+                    ffmpeg, "-y", "-loop", "1", "-i", str(img_p), "-i", str(aud_p), "-i", str(host_badge),
+                    "-filter_complex", f"[0:v]{vf}[bg];[bg][2:v]overlay={pad_x}:H-h-{pad_y}[outv]",
+                    "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
+                ]
+            )
+        else:
+            _run_ff(
+                [
+                    ffmpeg, "-y", "-loop", "1", "-i", str(img_p), "-i", str(aud_p),
+                    "-vf", vf, "-t", f"{dur:.3f}",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
+                ]
+            )
+        clips.append(clip_p)
+
+    # 2. Smooth cross-dissolve concat
+    body_raw = work / "body_raw.mp4"
+    if len(clips) == 1:
+        _run_ff([ffmpeg, "-y", "-i", str(clips[0]), "-c", "copy", str(body_raw)])
+    else:
+        inputs: List[str] = []
+        vf_parts: List[str] = []
+        af_parts: List[str] = []
+        for i, c in enumerate(clips):
+            inputs.extend(["-i", str(c)])
+            vf_parts.append(f"[{i}:v]settb=AVTB,fps={fps},format=yuv420p[v{i}]")
+            af_parts.append(f"[{i}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a{i}]")
+        cur_v, cur_a, elapsed = "v0", "a0", durations[0]
+        for i in range(1, len(clips)):
+            off = max(0.1, elapsed - xfade)
+            vf_parts.append(f"[{cur_v}][v{i}]xfade=transition=fade:duration={xfade:.2f}:offset={off:.3f}[xv{i}]")
+            af_parts.append(f"[{cur_a}][a{i}]acrossfade=d={xfade:.2f}:c1=tri:c2=tri[xa{i}]")
+            cur_v, cur_a, elapsed = f"xv{i}", f"xa{i}", off + durations[i]
+        _run_ff(
+            [
+                ffmpeg, "-y", *inputs, "-filter_complex", ";".join(vf_parts + af_parts),
+                "-map", f"[{cur_v}]", "-map", f"[{cur_a}]",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", str(body_raw),
+            ]
+        )
+
+    # 3. Build safe-zone ASS + Chapter timestamps + SFX cue timings
+    ass_path, chapters, sfx_cues = _build_safe_zone_ass(scenes, durations, work / "subtitles.ass", res, xfade)
+    (out_dir / "subtitles.ass").write_text(ass_path.read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
+
+    # 4. Burn ASS + Corner Brand Logo + Auto-Ducked Calm Ambience + Subtle Transition SFX
+    final_video = out_dir / "final_video.mp4"
+    inputs = ["-i", body_raw.name, "-stream_loop", "-1", "-i", str(sfx["calm_ambience"])]
+    f_parts = [f"[0:v]ass={ass_path.name}[vsub]"]
+    v_cur = "vsub"
+    next_i = 2
+
+    logo_src = ASSETS_DIR / "logo.png"
+    if logo_src.exists():
+        logo_badge = _circular_badge(logo_src, work / "_brand_logo.png", size=92 if h > w else 108)
+        inputs.extend(["-i", logo_badge.name])
+        f_parts.append(f"[{v_cur}][{next_i}:v]overlay=W-w-32:H-h-32[vlogo]")
+        v_cur = "vlogo"
+        next_i += 1
+
+    # Audio graph: Narration dominant + sidechain auto-ducking on calm_ambience + subtle whoosh/pulse cues
+    f_parts.append("[0:a]asplit=2[vo_main][vo_sc]")
+    f_parts.append("[1:a]volume=0.22,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[amb_raw]")
+    f_parts.append("[amb_raw][vo_sc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=450[amb_ducked]")
+
+    mix_labels = ["[vo_main]", "[amb_ducked]"]
+    for cue_idx, (cue_sec, cue_kind) in enumerate(sfx_cues[:8]):
+        cue_file = sfx["chapter_pulse"] if cue_kind == "gentle_low_end_pulse" else sfx["soft_whoosh"]
+        inputs.extend(["-i", str(cue_file)])
+        ms = int(round(cue_sec * 1000))
+        f_parts.append(f"[{next_i}:a]volume=0.22,adelay={ms}|{ms}[sfx{cue_idx}]")
+        mix_labels.append(f"[sfx{cue_idx}]")
+        next_i += 1
+
+    f_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0[aout]")
+
+    _run_ff(
+        [
+            ffmpeg, "-y", *inputs, "-filter_complex", ";".join(f_parts),
+            "-map", f"[{v_cur}]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final_video),
+        ],
+        cwd=work,
+    )
+
+    # 5. Narrator-featured Yashvriddhi Thumbnail (Dark Slate + Saffron + Antique Gold)
+    thumb_path = _generate_yashvriddhi_thumbnail(image_paths[0], storyboard, out_dir / "thumbnail.png", work, format_key, cfg, ffmpeg)
+
+    return {
+        "video_path": final_video,
+        "thumb_path": thumb_path,
+        "chapters": chapters,
+        "sfx_count": len(sfx_cues),
+    }
+
+
+def _generate_yashvriddhi_thumbnail(
+    hero_img: Path,
+    storyboard: Dict[str, Any],
+    out_path: Path,
+    work_dir: Path,
+    format_key: str,
+    cfg: AppConfig,
+    ffmpeg: str,
+) -> Path:
+    is_vert = format_key == "short"
+    tw, th = (1080, 1920) if is_vert else (1280, 720)
+    font = subtitle_font_name()
+
+    src = Image.open(hero_img).convert("RGB")
+    iw, ih = src.size
+    sc = max(tw / iw, th / ih)
+    nw, nh = int(round(iw * sc)), int(round(ih * sc))
+    src = src.resize((nw, nh), Image.Resampling.LANCZOS).crop(((nw - tw) // 2, (nh - th) // 2, (nw + tw) // 2, (nh + th) // 2)).convert("RGBA")
+
+    scrim = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(scrim)
+    if is_vert:
+        for y in range(int(th * 0.46)):
+            sd.line((0, y, tw, y), fill=(15, 20, 25, int(230 * (1 - y / (th * 0.46)))))
+    else:
+        for x in range(int(tw * 0.68)):
+            sd.line((x, 0, x, th), fill=(15, 20, 25, int(235 * (1 - x / (tw * 0.68)))))
+    canvas = Image.alpha_composite(src, scrim)
+
+    # Narrator portrait medallion (required by spec: use_in_thumbnail=true)
+    if cfg.narrator.portrait_path.exists():
+        msize = 370 if is_vert else 430
+        med = _circular_badge(cfg.narrator.portrait_path, work_dir / "_thumb_narr.png", size=msize)
+        med_im = Image.open(med).convert("RGBA")
+        pos = ((tw - msize) // 2, th - msize - 210) if is_vert else (tw - msize - 52, (th - msize) // 2 + 12)
+        canvas.alpha_composite(med_im, pos)
+
+    d = ImageDraw.Draw(canvas)
+    # Antique gold border + Saffron badge pill
+    d.rectangle((10, 10, tw - 11, th - 11), outline=(212, 175, 55, 240), width=8)
+    pill = (56, 66, 520, 146) if not is_vert else (90, 110, 650, 200)
+    d.rounded_rectangle(pill, radius=18, fill=(230, 126, 34, 245), outline=(212, 175, 55, 255), width=3)
+
+    base = work_dir / "_thumb_base.png"
+    canvas.convert("RGB").save(base)
+
+    hook = (storyboard.get("thumbnail_hook") or storyboard.get("title", "")[:24]).strip()
+    badge = (storyboard.get("thumbnail_badge") or cfg.brand_name).strip()
+    footer = f"{cfg.narrator.hindi_name} • {cfg.brand_name}"
+
+    b_pos = f"{(pill[0] + pill[2]) // 2},{(pill[1] + pill[3]) // 2}"
+    h_pos = f"{tw // 2},365" if is_vert else "60,365"
+    f_pos = f"{tw // 2},{th - 110}" if is_vert else f"60,{th - 82}"
+    h_align, f_align = (5, 5) if is_vert else (4, 1)
+
+    t_ass = work_dir / "_thumb.ass"
+    t_ass.write_text(
+        f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {tw}
+PlayResY: {th}
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Badge,{font},40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,5,20,20,0,1
+Style: Hook,{font},84,&H0037AFD4,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,6,3,{h_align},56,510,0,1
+Style: Brand,{font},34,&H00EBF2F5,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,3,1,{f_align},56,56,48,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:05.00,Badge,,0,0,0,,{{\\pos({b_pos})}}{badge}
+Dialogue: 0,0:00:00.00,0:00:05.00,Hook,,0,0,0,,{{\\pos({h_pos})}}{hook}
+Dialogue: 0,0:00:00.00,0:00:05.00,Brand,,0,0,0,,{{\\pos({f_pos})}}{footer}
+""",
+        encoding="utf-8-sig",
+    )
+
+    proc = subprocess.run(
+        [ffmpeg, "-y", "-i", base.name, "-vf", f"ass={t_ass.name}", "-frames:v", "1", str(out_path)],
+        cwd=str(work_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="ignore",
+    )
+    if proc.returncode != 0:
+        canvas.convert("RGB").save(out_path)
+    return out_path
