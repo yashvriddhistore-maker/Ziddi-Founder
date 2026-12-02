@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -10,6 +11,26 @@ from PIL import Image, ImageDraw
 
 from config import ASSETS_DIR, AppConfig, VIDEO_FORMATS, find_ffmpeg, subtitle_font_name
 from engine.media_engine import ensure_sfx_bank
+
+
+def _is_low_ram_cloud() -> bool:
+    """Detect constrained cloud containers (e.g. Render Free 512MB) to use memory-safe FFmpeg settings."""
+    if os.getenv("LOW_RAM_MODE", "").lower() in ("1", "true", "yes"):
+        return True
+    if os.name != "nt":
+        try:
+            with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        kb = int(line.split()[1])
+                        if kb < 1_800_000:  # < ~1.8 GB
+                            return True
+        except Exception:
+            pass
+        # Render Free sets RENDER=true
+        if os.getenv("RENDER", "").lower() == "true":
+            return True
+    return False
 
 
 def _run_ff(cmd: List[str], cwd: Path | None = None) -> None:
@@ -80,11 +101,12 @@ def _build_safe_zone_ass(
     w, h = res
     is_vert = h > w
     font = subtitle_font_name()
-    sub_size = 58 if is_vert else 52
-    banner_size = 34 if is_vert else 36
-    # Safe zones (keep clear of YouTube Shorts right/bottom UI & 16:9 scrub bar)
-    margin_v = 290 if is_vert else 82
-    margin_lr = 86 if is_vert else 120
+    # Scale font & margins cleanly for 480p preview vs 1080p master
+    scale_f = h / (1920.0 if is_vert else 1080.0)
+    sub_size = max(24, int(round((58 if is_vert else 52) * scale_f)))
+    banner_size = max(16, int(round((34 if is_vert else 36) * scale_f)))
+    margin_v = max(36, int(round((290 if is_vert else 82) * scale_f)))
+    margin_lr = max(36, int(round((86 if is_vert else 120) * scale_f)))
     max_chars = 25 if is_vert else 44
 
     header = f"""[Script Info]
@@ -170,15 +192,36 @@ def assemble_video_and_thumbnail(
     format_key: str,
     out_dir: Path,
     cfg: AppConfig,
+    quality: str = "preview",
 ) -> Dict[str, Any]:
-    """Assemble full video with VFX camera motion, subtle SFX + sidechain auto-ducking, safe-zone ASS, and narrator thumbnail."""
+    """Assemble video in fast 'preview' (480p concept review) or final 'hd1080' (1080p master) quality."""
     ffmpeg = find_ffmpeg()
-    res = VIDEO_FORMATS[format_key]["resolution"]
+    low_ram = _is_low_ram_cloud()
+    base_res = VIDEO_FORMATS[format_key]["resolution"]
+    is_vert = base_res[1] > base_res[0]
+
+    if quality == "preview":
+        res = (480, 854) if is_vert else (854, 480)
+        fps = 15
+        xfade = 0.0
+        preset = "ultrafast"
+        crf = "28"
+        a_br = "96k"
+        use_concat_demuxer = True
+        threads = ["-threads", "2"] if low_ram else []
+    else:  # hd1080 final master
+        res = base_res
+        fps = 24 if low_ram else 30
+        xfade = 0.0 if low_ram else 0.45
+        preset = "ultrafast" if low_ram else "veryfast"
+        crf = "20" if low_ram else "18"
+        a_br = "192k"
+        use_concat_demuxer = low_ram
+        threads = ["-threads", "2"] if low_ram else []
+
     w, h = res
-    fps = 30
-    xfade = 0.45
     work = out_dir / "_work"
-    clips_dir = work / "clips"
+    clips_dir = work / f"clips_{quality}"
     clips_dir.mkdir(parents=True, exist_ok=True)
 
     sfx = ensure_sfx_bank()
@@ -189,7 +232,8 @@ def assemble_video_and_thumbnail(
     clips: List[Path] = []
     host_badge = None
     if cfg.narrator.portrait_path.exists():
-        host_badge = _circular_badge(cfg.narrator.portrait_path, work / "_narrator_host.png", size=175 if h > w else 200)
+        badge_sz = 92 if quality == "preview" else (175 if h > w else 200)
+        host_badge = _circular_badge(cfg.narrator.portrait_path, work / f"_narrator_host_{badge_sz}.png", size=badge_sz)
 
     for idx, (scene, img_p, (aud_p, dur)) in enumerate(zip(scenes, image_paths, audio_items), start=1):
         cam = (scene.get("vfx_spec") or {}).get("camera_movement", "gentle_push_in_zoom")
@@ -198,32 +242,36 @@ def assemble_video_and_thumbnail(
         clip_p = clips_dir / f"clip_{idx:02d}.mp4"
 
         if scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
-            pad_x = 44
-            pad_y = 350 if h > w else 155
+            pad_x = 20 if quality == "preview" else 44
+            pad_y = (145 if h > w else 68) if quality == "preview" else (350 if h > w else 155)
             _run_ff(
                 [
-                    ffmpeg, "-y", "-loop", "1", "-i", str(img_p), "-i", str(aud_p), "-i", str(host_badge),
+                    ffmpeg, "-y", *threads, "-loop", "1", "-i", str(img_p), "-i", str(aud_p), "-i", str(host_badge),
                     "-filter_complex", f"[0:v]{vf}[bg];[bg][2:v]overlay={pad_x}:H-h-{pad_y}[outv]",
                     "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
+                    "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
                 ]
             )
         else:
             _run_ff(
                 [
-                    ffmpeg, "-y", "-loop", "1", "-i", str(img_p), "-i", str(aud_p),
+                    ffmpeg, "-y", *threads, "-loop", "1", "-i", str(img_p), "-i", str(aud_p),
                     "-vf", vf, "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
+                    "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
                 ]
             )
         clips.append(clip_p)
 
-    # 2. Smooth cross-dissolve concat
-    body_raw = work / "body_raw.mp4"
+    # 2. Concat clips (fast zero-RAM-spike concat demuxer in preview/low-RAM, smooth xfade in 1080p full-RAM)
+    body_raw = work / f"body_raw_{quality}.mp4"
     if len(clips) == 1:
         _run_ff([ffmpeg, "-y", "-i", str(clips[0]), "-c", "copy", str(body_raw)])
+    elif use_concat_demuxer:
+        concat_txt = work / f"clips_list_{quality}.txt"
+        concat_txt.write_text("\n".join(f"file '{c.resolve().as_posix()}'" for c in clips) + "\n", encoding="utf-8")
+        _run_ff([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(body_raw)])
     else:
         inputs: List[str] = []
         vf_parts: List[str] = []
@@ -260,9 +308,11 @@ def assemble_video_and_thumbnail(
 
     logo_src = ASSETS_DIR / "logo.png"
     if logo_src.exists():
-        logo_badge = _circular_badge(logo_src, work / "_brand_logo.png", size=92 if h > w else 108)
+        logo_sz = 46 if quality == "preview" else (92 if h > w else 108)
+        logo_badge = _circular_badge(logo_src, work / f"_brand_logo_{logo_sz}.png", size=logo_sz)
         inputs.extend(["-i", logo_badge.name])
-        f_parts.append(f"[{v_cur}][{next_i}:v]overlay=W-w-32:H-h-32[vlogo]")
+        pad_l = 16 if quality == "preview" else 32
+        f_parts.append(f"[{v_cur}][{next_i}:v]overlay=W-w-{pad_l}:H-h-{pad_l}[vlogo]")
         v_cur = "vlogo"
         next_i += 1
 

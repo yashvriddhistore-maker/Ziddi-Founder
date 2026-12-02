@@ -222,7 +222,8 @@
 
     <button class="nav-btn active" onclick="scrollToZone('top')">📊 Dashboard</button>
     <button class="nav-btn" onclick="scrollToZone('initialZone')">✨ Initial Input</button>
-    <button class="nav-btn" onclick="scrollToZone('finalZone')">🎬 Final Output & OK</button>
+    <button class="nav-btn" onclick="scrollToZone('finalZone')">🎬 Final Output &amp; OK</button>
+    <button class="nav-btn" onclick="scrollToZone('historyZone')">📜 Video History</button>
     <button class="nav-btn" onclick="scrollToZone('pipelineZone')">🧩 9-Stage Editor</button>
 
     <div class="nav-section">Server &amp; Sync</div>
@@ -419,8 +420,12 @@
           <div id="finalControls" style="display:none">
             <label>Reviewer Note (Human Final Approval)</label>
             <input id="finalNote" placeholder="e.g. OK — Shastra context, calm tone & CTA verified" />
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer;color:#047857">
+              <input type="checkbox" id="chkUpgrade1080" checked style="width:auto" />
+              <span>✨ Automatically upgrade Preview (480p) → Final Full HD 1080p Master upon OK</span>
+            </label>
             <div class="row">
-              <button class="btn btn-emerald" onclick="approveActive('OK')">✅ Final Approval (OK)</button>
+              <button class="btn btn-emerald" onclick="approveActive('OK')">✅ Approve (OK) &amp; Render 1080p</button>
               <button class="btn btn-rose" onclick="approveActive('REJECT')">❌ Reject</button>
               <select id="postPrivacy" style="width:auto;padding:9px 10px">
                 <option value="private">Private</option>
@@ -433,7 +438,35 @@
         </section>
       </div>
 
-      <!-- 3. SORTED 9-STAGE PIPELINE INSPECTOR & EDITOR -->
+      <!-- 3. VIDEO HISTORY TABLE (Always Visible + Browser Auto-Backup Restore) -->
+      <section class="pipeline-card" id="historyZone" style="margin-bottom:20px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div>
+            <h3 style="margin:0;font-size:16px;color:var(--ink)">📜 Video History &amp; Production Log</h3>
+            <span style="font-size:12.5px;color:var(--muted)">All created videos, progress, timestamps, and quick actions (Preview / Download / Delete).</span>
+          </div>
+          <button class="btn" id="restoreBackupBtn" style="display:none;background:#FEF3C7;border-color:#F59E0B;color:#92400E" onclick="restoreFromBrowserBackup()">♻️ Restore Saved History</button>
+        </div>
+        <div style="overflow-x:auto">
+          <table style="width:100%;border-collapse:collapse;font-size:13px">
+            <thead>
+              <tr style="background:#F8FAFC;border-bottom:2px solid var(--border);text-align:left;color:#475569">
+                <th style="padding:10px">#</th>
+                <th style="padding:10px">Topic</th>
+                <th style="padding:10px">Format</th>
+                <th style="padding:10px">Status / Progress</th>
+                <th style="padding:10px">Created</th>
+                <th style="padding:10px">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody">
+              <tr><td colspan="6" style="padding:18px;text-align:center;color:var(--muted)">No video history yet. Create your first video above!</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. SORTED 9-STAGE PIPELINE INSPECTOR & EDITOR -->
       <section class="pipeline-card" id="pipelineZone">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
           <div>
@@ -475,6 +508,44 @@ async function loadAll(selectFirst = false) {
   const d = await r.json();
   state.projects = d.projects || [];
   const qs = d.queue_stats || { active_count: 0, batch_eta_seconds: 0 };
+
+  // Fix stale selectedId if server restarted on ephemeral free tier
+  if (state.selectedId && !state.projects.some(p => p.id === state.selectedId)) {
+    state.selectedId = null;
+  }
+
+  // Save lightweight history backup in browser localStorage (protects against Render Free sleep wipes)
+  if (state.projects.length > 0) {
+    try {
+      const backup = state.projects.map(p => ({
+        slug: p.slug, topic: p.topic, format_key: p.format_key, language: p.language,
+        item_focus: p.item_focus, origin_context: p.origin_context, granth_ref: p.granth_ref, cta_url: p.cta_url || ""
+      }));
+      localStorage.setItem("omshree_history_backup", JSON.stringify(backup));
+    } catch (_) {}
+  }
+  const hasBackup = Boolean(localStorage.getItem("omshree_history_backup"));
+  document.getElementById("restoreBackupBtn").style.display = (state.projects.length === 0 && hasBackup) ? "inline-flex" : "none";
+
+  // Populate Video History Table
+  const hBody = document.getElementById("historyBody");
+  hBody.innerHTML = state.projects.length ? state.projects.map(p => {
+    const pct = Number(p.progress_pct || 0);
+    const stTag = (p.status === "Processing" || p.status === "Queued") ? `${p.status} (${pct}% · ${fmtEta(p.eta_seconds)})` : p.status;
+    return `
+      <tr style="border-bottom:1px solid var(--border)">
+        <td style="padding:10px;font-weight:700">#${p.id}</td>
+        <td style="padding:10px;font-weight:600">${esc(p.topic)}</td>
+        <td style="padding:10px">${esc(p.format_key)} · ${esc(p.language)}</td>
+        <td style="padding:10px"><span class="status-tag ${p.status==='Approved'||p.status==='Posted'?'st-ok':(p.status==='Failed'||p.status==='Rejected'?'st-red':'st-warn')}">${esc(stTag)}</span></td>
+        <td style="padding:10px;color:var(--muted);font-size:12px">${esc(p.created_at || "")}</td>
+        <td style="padding:10px;display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn" style="padding:5px 10px;font-size:12px" onclick="selectProj(${p.id});scrollToZone('finalZone')">Open</button>
+          ${p.video_path ? `<a class="btn" style="padding:5px 10px;font-size:12px;text-decoration:none" href="/media/${p.id}/video" download="omshree_${p.id}.mp4">⬇️ MP4</a>` : ""}
+          <button class="btn" style="padding:5px 10px;font-size:12px;color:#BE123C" onclick="deleteProj(${p.id})">Delete</button>
+        </td>
+      </tr>`;
+  }).join("") : `<tr><td colspan="6" style="padding:18px;text-align:center;color:var(--muted)">No video history yet. Create your first video above!</td></tr>`;
 
   const banner = document.getElementById("batchBanner");
   if (qs.active_count > 0) {
@@ -559,8 +630,9 @@ function renderSelected() {
   stEl.className = "status-tag " + (p.status === "Approved" || p.status === "Posted" ? "st-ok" : (p.status === "Rejected" || p.status === "Failed" ? "st-red" : (p.status === "Processing" ? "st-blue" : "st-warn")));
   document.getElementById("finalTitle").textContent = `#${p.id} · ${p.topic}`;
   const rep = p.proof_report_json;
+  const qBadge = p.render_quality === "hd1080" ? "✨ 1080p HD Master" : "⚡ 480p Fast Preview";
   const scoreTxt = rep && rep.counts ? `Proofread: ${rep.counts.pass} PASS · ${rep.counts.warn} WARN · ${rep.counts.fail} FAIL` : (p.progress || "Ready to render");
-  document.getElementById("finalSub").textContent = `${p.format_key.toUpperCase()} · ${scoreTxt}`;
+  document.getElementById("finalSub").textContent = `${p.format_key.toUpperCase()} · ${qBadge} · ${scoreTxt}`;
 
   if (p.video_path) {
     document.getElementById("finalMediaArea").innerHTML = `
@@ -654,12 +726,16 @@ async function submitInitial(alsoRender) {
     cta_url: document.getElementById("inCta").value.trim(),
     auto_plan: true,
   };
-  let pid = state.selectedId;
+  let pid = state.projects.some(x => x.id === state.selectedId) ? state.selectedId : null;
   if (pid) {
-    await fetch(`/api/projects/${pid}/stage/topic_input`, { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload) });
-    await fetch(`/api/projects/${pid}/run/plan`, { method: "POST" });
-    toast("Updated topic & regenerated AIDA plan!");
-  } else {
+    const u = await fetch(`/api/projects/${pid}/stage/topic_input`, { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload) });
+    if (!u.ok) pid = null;
+    else {
+      await fetch(`/api/projects/${pid}/run/plan`, { method: "POST" });
+      toast("Updated topic & regenerated AIDA plan!");
+    }
+  }
+  if (!pid) {
     const r = await fetch("/api/projects", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload) });
     const d = await r.json();
     if (!r.ok) return toast(d.error || "Failed");
@@ -698,9 +774,14 @@ async function saveStage(id, st) {
 async function approveActive(decision) {
   if (!state.selectedId) return;
   const note = document.getElementById("finalNote").value.trim();
-  const r = await fetch(`/api/projects/${state.selectedId}/approve`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ decision, note }) });
+  const upgrade_1080 = document.getElementById("chkUpgrade1080") ? document.getElementById("chkUpgrade1080").checked : true;
+  const r = await fetch(`/api/projects/${state.selectedId}/approve`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ decision, note, upgrade_1080 }),
+  });
   const d = await r.json();
-  toast(r.ok ? (decision === "OK" ? "Approved (OK)! Auto-Post unlocked." : "Marked Rejected.") : (d.error || "Blocked"));
+  toast(r.ok ? (decision === "OK" ? (upgrade_1080 ? "Approved (OK)! Rendering Final 1080p HD Master now..." : "Approved (OK)! Auto-Post unlocked.") : "Marked Rejected.") : (d.error || "Blocked"));
   loadAll(false);
 }
 
@@ -812,6 +893,28 @@ async function importQueueFile(ev) {
     toast("Invalid JSON file: " + e.message);
   }
   ev.target.value = "";
+}
+
+async function deleteProj(id) {
+  if (!confirm(`Delete project #${id}?`)) return;
+  await fetch(`/api/projects/${id}`, { method: "DELETE" });
+  if (state.selectedId === id) state.selectedId = null;
+  toast(`Deleted project #${id}`);
+  loadAll(true);
+}
+
+async function restoreFromBrowserBackup() {
+  try {
+    const items = JSON.parse(localStorage.getItem("omshree_history_backup") || "[]");
+    if (!items.length) return toast("No saved history in browser.");
+    const r = await fetch("/api/projects/import", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ projects: items, auto_start: false }),
+    });
+    const d = await r.json();
+    toast(`Restored ${d.imported_count} video(s) from browser backup!`);
+    loadAll(true);
+  } catch (e) { toast("Restore failed: " + e.message); }
 }
 
 initServerSwitcher();

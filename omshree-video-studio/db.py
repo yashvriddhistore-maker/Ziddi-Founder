@@ -39,6 +39,7 @@ PROJECT_COLUMNS: Dict[str, str] = {
     "progress_pct": "INTEGER DEFAULT 0",
     "eta_seconds": "INTEGER DEFAULT 0",
     "render_started_at": "TEXT DEFAULT ''",
+    "render_quality": "TEXT DEFAULT 'preview'",
     "error": "TEXT DEFAULT ''",
     # Editable stage payloads
     "outline_json": "TEXT DEFAULT ''",

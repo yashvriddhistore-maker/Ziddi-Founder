@@ -84,8 +84,8 @@ def logout_page():
     session.clear()
     return redirect(url_for("login_page"))
 
-# Sequential background render queue (safe for 10 to 200+ bulk videos without overloading CPU/RAM)
-_render_queue: "queue.Queue[tuple[int, bool]]" = queue.Queue()
+# Sequential background render queue: (project_id, offline_mode, quality)
+_render_queue: "queue.Queue[tuple[int, bool, str]]" = queue.Queue()
 _worker_lock = threading.Lock()
 _worker_started = False
 
@@ -98,11 +98,11 @@ def _ensure_worker() -> None:
 
         def _loop() -> None:
             while True:
-                pid, offline = _render_queue.get()
+                pid, offline, quality = _render_queue.get()
                 try:
-                    _run_render_and_proofread(pid, offline_mode=offline)
+                    _run_render_and_proofread(pid, offline_mode=offline, quality=quality)
                 except Exception as exc:
-                    print(f"[BulkWorker] Project #{pid} failed: {exc}")
+                    print(f"[BulkWorker] Project #{pid} ({quality}) failed: {exc}")
                 finally:
                     _render_queue.task_done()
 
@@ -110,24 +110,27 @@ def _ensure_worker() -> None:
         _worker_started = True
 
 
-def _est_total_sec(format_key: str) -> int:
-    # Conservative realistic estimate (seconds): Short ~65s, Detailed ~140s
+def _est_total_sec(format_key: str, quality: str = "preview") -> int:
+    if quality == "preview":
+        return 22 if format_key == "short" else 45
     return 65 if format_key == "short" else 140
 
 
-def enqueue_render(pid: int, offline_mode: bool = False) -> None:
+def enqueue_render(pid: int, offline_mode: bool = False, quality: str = "preview") -> None:
     _ensure_worker()
     p = db.get_project(pid)
-    est = _est_total_sec((p or {}).get("format_key", "detailed"))
+    est = _est_total_sec((p or {}).get("format_key", "detailed"), quality=quality)
     ahead = _render_queue.qsize()
+    label = "480p Fast Preview" if quality == "preview" else "1080p HD Final Master"
     db.update_project(
         pid,
         status="Queued",
-        progress=f"Queued (#{ahead + 1} in line)",
+        render_quality=quality,
+        progress=f"Queued for {label} (#{ahead + 1} in line)",
         progress_pct=5,
         eta_seconds=est * (ahead + 1),
     )
-    _render_queue.put((pid, offline_mode))
+    _render_queue.put((pid, offline_mode, quality))
 
 
 def _cfg() -> AppConfig:
@@ -161,8 +164,8 @@ def _run_plan_stages(project_id: int) -> Dict[str, Any]:
     return db.get_project(project_id)  # type: ignore[return-value]
 
 
-def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Dict[str, Any]:
-    """Run Stages 5 -> 6 -> 7 (Voiceover & Visuals -> FFmpeg Assembly -> Automated Proofreading)."""
+def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quality: str = "preview") -> Dict[str, Any]:
+    """Run Stages 5 -> 6 -> 7 in fast 'preview' (480p) or final 'hd1080' (1080p) quality."""
     cfg = _cfg()
     p = db.get_project(project_id)
     if not p:
@@ -171,13 +174,16 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
     if not p.get("storyboard_json"):
         p = _run_plan_stages(project_id)
 
-    total_est = _est_total_sec(p.get("format_key", "detailed"))
+    was_approved = p.get("approval_decision") == "OK"
+    q_label = "480p Fast Preview" if quality == "preview" else "1080p HD Final Master"
+    total_est = _est_total_sec(p.get("format_key", "detailed"), quality=quality)
     start_ts = str(int(time.time()))
     db.update_project(
         project_id,
         current_stage="voiceover_and_visuals",
         status="Processing",
-        progress="Stage 5A · Generating locked narrator voiceover (slow calm tempo)...",
+        render_quality=quality,
+        progress=f"[{q_label}] Stage 5A · Preparing locked narrator voiceover...",
         progress_pct=15,
         eta_seconds=int(total_est * 0.85),
         render_started_at=start_ts,
@@ -194,7 +200,7 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
         audio_items = generate_voiceovers(scenes, work / "audio", p["language"], cfg, offline_mode=offline_mode)
         db.update_project(
             project_id,
-            progress=f"Stage 5B · Generating {len(scenes)} story-synced visuals...",
+            progress=f"[{q_label}] Stage 5B · Preparing {len(scenes)} story-synced visuals...",
             progress_pct=42,
             eta_seconds=int(total_est * 0.58),
         )
@@ -208,18 +214,19 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
             "tempo_rate": cfg.narrator.tempo_rate,
             "scenes_rendered": len(scenes),
             "total_vo_sec": round(sum(d for _, d in audio_items), 2),
+            "quality": quality,
         }
         db.update_project(
             project_id,
             storyboard_json=sb,
             media_manifest_json=manifest,
             current_stage="assembled_video_preview",
-            progress="Stage 6 · Assembling FFmpeg VFX (pan/tilt/push-in), subtle SFX + auto-ducking & narrator thumbnail...",
+            progress=f"[{q_label}] Stage 6 · Assembling VFX, auto-ducked SFX & narrator thumbnail...",
             progress_pct=62,
             eta_seconds=int(total_est * 0.38),
         )
 
-        assembled = assemble_video_and_thumbnail(sb, image_paths, audio_items, p["format_key"], out_dir, cfg)
+        assembled = assemble_video_and_thumbnail(sb, image_paths, audio_items, p["format_key"], out_dir, cfg, quality=quality)
         meta_text = build_metadata_text(sb, cfg, chapter_timestamps=assembled["chapters"])
         (out_dir / "youtube_metadata.txt").write_text(meta_text, encoding="utf-8")
         (out_dir / "storyboard.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -231,25 +238,39 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False) -> Di
             thumb_path=str(assembled["thumb_path"]),
             metadata_text=meta_text,
             current_stage="automated_proofreading",
-            progress="Stage 7 · Running automated proofreading checks...",
+            progress=f"[{q_label}] Stage 7 · Running automated proofreading checks...",
             progress_pct=92,
-            eta_seconds=5,
+            eta_seconds=4,
         )
 
         updated = db.get_project(project_id)
         report = run_proofread(updated, cfg)  # type: ignore[arg-type]
 
-        db.update_project(
-            project_id,
-            proof_report_json=report,
-            current_stage="human_final_approval",
-            status="Needs Approval",
-            approval_decision="",
-            progress="100% Complete — Ready for Human Final Approval ('OK')",
-            progress_pct=100,
-            eta_seconds=0,
-            error="",
-        )
+        if quality == "hd1080" and was_approved:
+            db.update_project(
+                project_id,
+                proof_report_json=report,
+                current_stage="auto_posting",
+                status="Approved",
+                render_quality="hd1080",
+                progress="100% Complete — Final 1080p HD Master ready for Auto-Posting!",
+                progress_pct=100,
+                eta_seconds=0,
+                error="",
+            )
+        else:
+            db.update_project(
+                project_id,
+                proof_report_json=report,
+                current_stage="human_final_approval",
+                status="Needs Approval",
+                render_quality=quality,
+                approval_decision="",
+                progress="100% Preview Ready (480p Fast) — Approve (OK) to render Final 1080p HD Master",
+                progress_pct=100,
+                eta_seconds=0,
+                error="",
+            )
         return db.get_project(project_id)  # type: ignore[return-value]
     except Exception as exc:
         db.update_project(project_id, status="Failed", progress="Failed", progress_pct=0, eta_seconds=0, error=str(exc))
@@ -405,15 +426,16 @@ def api_run_render(pid: int):
     payload = request.get_json(force=True, silent=True) or {}
     sync = bool(payload.get("sync", False))
     offline = bool(payload.get("offline", False))
+    quality = payload.get("quality") if payload.get("quality") in ("preview", "hd1080") else "preview"
 
     if sync:
         try:
-            proj = _run_render_and_proofread(pid, offline_mode=offline)
+            proj = _run_render_and_proofread(pid, offline_mode=offline, quality=quality)
             return jsonify({"project": proj})
         except Exception as exc:
             return jsonify({"error": str(exc)}), 500
 
-    enqueue_render(pid, offline_mode=offline)
+    enqueue_render(pid, offline_mode=offline, quality=quality)
     return jsonify({"project": db.get_project(pid)}), 202
 
 
@@ -615,6 +637,10 @@ def api_approve(pid: int):
     if fails > 0 and not (data.get("override_fail") and note):
         return jsonify({"error": f"Proofreader found {fails} FAIL item(s). Fix them or override with a note."}), 400
 
+    upgrade_1080 = bool(data.get("upgrade_1080", True))
+    sync_upgrade = bool(data.get("sync", False))
+    offline = bool(data.get("offline", False))
+
     db.update_project(
         pid,
         status="Approved",
@@ -622,8 +648,15 @@ def api_approve(pid: int):
         reviewer_note=note or "OK",
         approved_at=db.now(),
         current_stage="auto_posting",
-        progress="Approved (OK) — ready for Auto-Posting",
+        progress="Approved (OK) — Upgrading to Final 1080p HD Master..." if (upgrade_1080 and p.get("render_quality") != "hd1080") else "Approved (OK) — ready for Auto-Posting",
     )
+
+    if upgrade_1080 and p.get("render_quality") != "hd1080":
+        if sync_upgrade:
+            proj = _run_render_and_proofread(pid, offline_mode=offline, quality="hd1080")
+            return jsonify({"project": proj})
+        enqueue_render(pid, offline_mode=offline, quality="hd1080")
+
     return jsonify({"project": db.get_project(pid)})
 
 

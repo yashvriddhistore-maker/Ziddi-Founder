@@ -100,10 +100,14 @@ def run_proofread(project: Dict[str, Any], cfg: AppConfig) -> Dict[str, Any]:
                 add("pass", "Duration", f"Within {fmt['min_sec']}–{fmt['max_sec']}s target ({dur:.0f}s)")
             else:
                 add("warn", "Duration", f"Runtime {dur:.0f}s outside {fmt['min_sec']}–{fmt['max_sec']}s target", "Adjust scene narration length or tempo")
-        if res == fmt["resolution"]:
-            add("pass", "Resolution", f"Exact {res[0]}x{res[1]} ({fmt['aspect']}) with safe-zone captions")
+        preview_res = (480, 854) if fmt["aspect"] == "9:16" else (854, 480)
+        hd_res = fmt["resolution"]
+        if res == hd_res:
+            add("pass", "Resolution", f"Final HD Master {res[0]}x{res[1]} ({fmt['aspect']}) ready for posting")
+        elif res == preview_res:
+            add("pass", "Resolution", f"Fast Concept Preview {res[0]}x{res[1]} — upgrades to 1080p HD on Final OK")
         elif res:
-            add("fail", "Resolution", f"Got {res[0]}x{res[1]}, expected {fmt['resolution'][0]}x{fmt['resolution'][1]}")
+            add("warn", "Resolution", f"Got {res[0]}x{res[1]}, expected {hd_res[0]}x{hd_res[1]}")
         if has_audio:
             add("pass", "Audio", "Audio track present (narration + auto-ducked ambience + subtle SFX)")
         else:
