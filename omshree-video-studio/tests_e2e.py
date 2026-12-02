@@ -1,4 +1,4 @@
-"""End-to-end verification suite for Yashvriddhi Cloud Video Automation Studio."""
+"""End-to-end verification suite for OM SHREE Cloud Video Automation Studio."""
 
 import sys
 from pathlib import Path
@@ -13,7 +13,7 @@ def main() -> None:
     # 1. Health & Home
     assert c.get("/").status_code == 200
     h = c.get("/api/health").get_json()
-    assert h["ok"] and h["brand"] == "Yashvriddhi" and h["system_type"] == "cloud_web_app"
+    assert h["ok"] and h["brand"] == "OM SHREE" and h["system_type"] == "cloud_web_app"
     print("[OK] Studio Home & Health:", h)
 
     # 2. Create Short (45-60s, 9:16) project -> auto-runs Stages 2, 3, 4
@@ -92,7 +92,7 @@ def main() -> None:
     dp = rd.get_json()["project"]
     assert len(dp["outline_json"]["chapters"]) == 4
     print(f"[OK] Detailed Project #{dp['id']} planned | Chapters: {len(dp['outline_json']['chapters'])}/4 | Scenes: {len(dp['storyboard_json']['scenes'])}")
-    print("\nALL_YASHVRIDDHI_CLOUD_TESTS_PASSED")
+    print("\nALL_OM SHREE_CLOUD_TESTS_PASSED")
 
 
 if __name__ == "__main__":

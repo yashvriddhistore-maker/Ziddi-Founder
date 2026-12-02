@@ -216,7 +216,7 @@ def generate_voiceovers(
 
 
 # ---------------------------------------------------------------------------
-# Story-Synced Visuals (Pexels Stock API -> Gemini Imagen -> Layered Yashvriddhi Art)
+# Story-Synced Visuals (Pexels Stock API -> Gemini Imagen -> Layered OM SHREE Art)
 # ---------------------------------------------------------------------------
 
 def _fit_cover(img: Image.Image, res: Tuple[int, int]) -> Image.Image:
@@ -252,7 +252,7 @@ def _fetch_pexels_photo(query: str, out_path: Path, res: Tuple[int, int], api_ke
         return False
 
 
-def _render_layered_yashvriddhi_scene(scene: Dict[str, Any], out_path: Path, res: Tuple[int, int], seed: int) -> None:
+def _render_layered_omshree_scene(scene: Dict[str, Any], out_path: Path, res: Tuple[int, int], seed: int) -> None:
     """Render Dark Slate / Matte Black + Saffron + Antique Gold layered depth visual (foreground/midground/background)."""
     w, h = res
     rng = random.Random(seed * 9973)
@@ -337,7 +337,7 @@ def generate_visuals(
         if not offline_mode and cfg.pexels_api_key and scene.get("visual_mode") == "stock_footage":
             ok = _fetch_pexels_photo(scene.get("stock_query") or "Himalayan mountains", out_p, res, cfg.pexels_api_key)
         if not ok:
-            _render_layered_yashvriddhi_scene(scene, out_p, res, seed=idx)
+            _render_layered_omshree_scene(scene, out_p, res, seed=idx)
         paths.append(out_p)
 
     return paths

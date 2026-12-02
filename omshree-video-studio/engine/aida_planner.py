@@ -11,7 +11,7 @@ from config import AppConfig, VIDEO_FORMATS
 
 def slugify(text: str) -> str:
     s = re.sub(r"[^a-zA-Z0-9]+", "-", text.lower()).strip("-")
-    return s[:48] or "yashvriddhi-guide"
+    return s[:48] or "omshree-guide"
 
 
 def _strip_fences(raw: str) -> str:
@@ -73,7 +73,7 @@ Return ONLY JSON:
             overflow = data.pop("next_video_series_ideas", []) or []
             return data, overflow
         except Exception as exc:
-            print(f"[Outline] Gemini failed ({exc}); using structured Yashvriddhi template.")
+            print(f"[Outline] Gemini failed ({exc}); using structured OM SHREE template.")
 
     if is_hi:
         all_chapters = [
@@ -99,7 +99,7 @@ Return ONLY JSON:
                 "chapter": 4,
                 "aida": "Action",
                 "title": "अध्याय 4: असली पहचान, नियम और अगला कदम",
-                "key_point": "लैब रिपोर्ट, शुद्धता के नियम और Yashvriddhi लैंडिंग पेज पर चैटबॉट या डायरेक्ट ऑर्डर।",
+                "key_point": "लैब रिपोर्ट, शुद्धता के नियम और OM SHREE लैंडिंग पेज पर चैटबॉट या डायरेक्ट ऑर्डर।",
             },
         ]
         if project.get("format_key") == "short":
@@ -110,13 +110,13 @@ Return ONLY JSON:
         outline = {
             "title": f"{topic[:72]} | {cfg.brand_name} #SanatanWisdom",
             "thumbnail_hook": topic[:24],
-            "thumbnail_badge": "Yashvriddhi Guide",
+            "thumbnail_badge": "OM SHREE Guide",
             "opening_summary": f"इस शांत और केंद्रित वीडियो में {cfg.narrator.hindi_name} के साथ जानिए {topic} — उत्पत्ति, प्रामाणिक महत्व, असली पहचान के नियम और सुरक्षित चुनाव।",
             "aida_plan": {
                 "attention": f"सनातन ऋषि-परंपरा के शांत स्मरण के साथ {topic} का मुख्य प्रश्न।",
                 "interest": f"स्पष्ट सारांश और {origin} पर आधारित प्रामाणिक उत्पत्ति-कथा।",
                 "desire": f"बिना किसी भ्रामक दावे के {item} का वास्तविक आध्यात्मिक व व्यावहारिक मूल्य।",
-                "action": "असली पहचान के 3 नियम और डिस्क्रिप्शन के लिंक से Yashvriddhi पेज पर चैट या डायरेक्ट ऑर्डर।",
+                "action": "असली पहचान के 3 नियम और डिस्क्रिप्शन के लिंक से OM SHREE पेज पर चैट या डायरेक्ट ऑर्डर।",
             },
             "chapters": chapters,
         }
@@ -131,19 +131,19 @@ Return ONLY JSON:
         {"chapter": 1, "aida": "Attention", "title": "Chapter 1: Sanatan Rishi Context & Overview", "key_point": f"Calm Sanatan framing of {item} and clear 4-step overview."},
         {"chapter": 2, "aida": "Interest", "title": "Chapter 2: Origin, Region & Historical Context", "key_point": f"Authentic regional heritage ({origin}) and deity symbolism."},
         {"chapter": 3, "aida": "Desire", "title": "Chapter 3: Meaning & Practical Daily Value", "key_point": f"Measured, grounded role of {item} in focus and spiritual discipline."},
-        {"chapter": 4, "aida": "Action", "title": "Chapter 4: Authenticity Rules & Next Step", "key_point": "Lab certification checks and Yashvriddhi landing page (Chatbot or Direct Order)."},
+        {"chapter": 4, "aida": "Action", "title": "Chapter 4: Authenticity Rules & Next Step", "key_point": "Lab certification checks and OM SHREE landing page (Chatbot or Direct Order)."},
     ]
     chapters = [all_chapters[0], all_chapters[3]] if project.get("format_key") == "short" else all_chapters[:max_pts]
     outline = {
         "title": f"{topic[:74]} | {cfg.brand_name}",
         "thumbnail_hook": topic[:24],
-        "thumbnail_badge": "Yashvriddhi Guide",
+        "thumbnail_badge": "OM SHREE Guide",
         "opening_summary": f"A calm, focused guide by {cfg.narrator.name} covering {topic}: origin, authentic meaning, verification rules, and next steps.",
         "aida_plan": {
             "attention": "Sanatan & Rishi-tradition edification with a calm opening question.",
             "interest": f"Clear summary plus focused origin story ({origin}).",
             "desire": f"Grounded spiritual and practical value of {item}.",
-            "action": "Authenticity rules and CTA to the Yashvriddhi landing page (Chatbot or Direct Order).",
+            "action": "Authenticity rules and CTA to the OM SHREE landing page (Chatbot or Direct Order).",
         },
         "chapters": chapters,
     }
@@ -192,7 +192,7 @@ def generate_script(project: Dict[str, Any], outline: Dict[str, Any], cfg: AppCo
                     "aida": "Action",
                     "chapter": 2,
                     "title": "नियम और अगला कदम",
-                    "narration": f"खरीदते समय हमेशा स्वतंत्र लैब रिपोर्ट जाँचें। सही मार्गदर्शन के लिए नीचे दिए Yashvriddhi लिंक पर क्लिक करें — वहाँ आप हमारे गाइड चैटबॉट से बात कर सकते हैं या सीधे ऑर्डर कर सकते हैं।",
+                    "narration": f"खरीदते समय हमेशा स्वतंत्र लैब रिपोर्ट जाँचें। सही मार्गदर्शन के लिए नीचे दिए OM SHREE लिंक पर क्लिक करें — वहाँ आप हमारे गाइड चैटबॉट से बात कर सकते हैं या सीधे ऑर्डर कर सकते हैं।",
                 },
             ]
         else:
@@ -242,7 +242,7 @@ def generate_script(project: Dict[str, Any], outline: Dict[str, Any], cfg: AppCo
                 {
                     "aida": "Action",
                     "chapter": 4,
-                    "title": "अगला कदम — Yashvriddhi लैंडिंग पेज",
+                    "title": "अगला कदम — OM SHREE लैंडिंग पेज",
                     "narration": f"सही और प्रमाणित चुनाव के लिए डिस्क्रिप्शन में दिए {cfg.brand_name} लिंक पर क्लिक करें। हमारे पेज पर आप दो काम कर सकते हैं: हमारे गाइड चैटबॉट से अपने प्रश्न पूछ सकते हैं, या सीधे प्रमाणित {item} का ऑर्डर दे सकते हैं। नमस्कार।",
                 },
             ]
@@ -377,7 +377,7 @@ def build_metadata_text(
             "",
             "Note: Visuals/voice include AI-assisted production with human final review.",
             "",
-            "#Yashvriddhi #SanatanWisdom #VedicHeritage #Rudraksha #Gemstones",
+            "#OmShree #SanatanWisdom #VedicHeritage #Rudraksha #Gemstones",
             "",
             "=== PINNED COMMENT ===",
             f"Have a question or want to order certified stock? Visit our guided page (Chatbot + Direct Order): {landing}",

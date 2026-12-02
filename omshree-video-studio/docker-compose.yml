@@ -1,5 +1,5 @@
 services:
-  yashvriddhi-studio:
+  omshree-studio:
     build: .
     ports:
       - "${PORT:-8080}:8080"
@@ -9,8 +9,8 @@ services:
       - PORT=8080
       - STORAGE_DIR=/data
     volumes:
-      - yashvriddhi_data:/data
+      - omshree_data:/data
     restart: unless-stopped
 
 volumes:
-  yashvriddhi_data:
+  omshree_data:

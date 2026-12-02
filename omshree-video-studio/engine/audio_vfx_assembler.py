@@ -292,8 +292,8 @@ def assemble_video_and_thumbnail(
         cwd=work,
     )
 
-    # 5. Narrator-featured Yashvriddhi Thumbnail (Dark Slate + Saffron + Antique Gold)
-    thumb_path = _generate_yashvriddhi_thumbnail(image_paths[0], storyboard, out_dir / "thumbnail.png", work, format_key, cfg, ffmpeg)
+    # 5. Narrator-featured OM SHREE Thumbnail (Dark Slate + Saffron + Antique Gold)
+    thumb_path = _generate_omshree_thumbnail(image_paths[0], storyboard, out_dir / "thumbnail.png", work, format_key, cfg, ffmpeg)
 
     return {
         "video_path": final_video,
@@ -303,7 +303,7 @@ def assemble_video_and_thumbnail(
     }
 
 
-def _generate_yashvriddhi_thumbnail(
+def _generate_omshree_thumbnail(
     hero_img: Path,
     storyboard: Dict[str, Any],
     out_path: Path,

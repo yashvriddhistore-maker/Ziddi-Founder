@@ -187,7 +187,7 @@ def create_order(data: Dict[str, Any]) -> int:
             """,
             (
                 data.get("project_slug", ""),
-                data.get("product_name", "Yashvriddhi Certified Item"),
+                data.get("product_name", "OM SHREE Certified Item"),
                 data.get("customer_name", ""),
                 data.get("phone", ""),
                 data.get("city", ""),

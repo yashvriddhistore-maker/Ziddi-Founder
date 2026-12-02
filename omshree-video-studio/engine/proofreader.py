@@ -1,4 +1,4 @@
-"""Stage 7: Automated Proofreading for Yashvriddhi (AIDA, Slim Scope, Sanatan Safety, Duration, Sync & Assets)."""
+"""Stage 7: Automated Proofreading for OM SHREE (AIDA, Slim Scope, Sanatan Safety, Duration, Sync & Assets)."""
 
 from __future__ import annotations
 

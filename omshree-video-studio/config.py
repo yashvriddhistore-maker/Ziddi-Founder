@@ -1,4 +1,4 @@
-"""Cloud-ready configuration for Yashvriddhi Video Automation Studio."""
+"""Cloud-ready configuration for OM SHREE Video Automation Studio."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def subtitle_font_name() -> str:
 class NarratorProfile:
     name: str = "Rahul Vats"
     hindi_name: str = "राहुल वत्स"
-    role: str = "Yashvriddhi Sanatan & Vedic Heritage Guide"
+    role: str = "OM SHREE Sanatan & Vedic Heritage Guide"
     voice_locked: bool = True
     voice_hi: str = "hi-IN-MadhurNeural"
     voice_en: str = "en-IN-PrabhatNeural"
@@ -121,7 +121,7 @@ class AppConfig:
     port: int = 8080
     storage_dir: Path = field(default_factory=lambda: ROOT_DIR / "storage")
     public_base_url: str = ""
-    brand_name: str = "Yashvriddhi"
+    brand_name: str = "OM SHREE"
     whatsapp_number: str = "919876543210"
     instagram_url: str = ""
     gemini_api_key: str = ""
@@ -141,7 +141,7 @@ class AppConfig:
     @property
     def db_path(self) -> Path:
         self.storage_dir.mkdir(parents=True, exist_ok=True)
-        return self.storage_dir / "yashvriddhi.db"
+        return self.storage_dir / "omshree.db"
 
     def landing_url_for(self, slug: str) -> str:
         base = self.public_base_url.rstrip("/") if self.public_base_url else ""
@@ -175,7 +175,7 @@ class AppConfig:
             port=int(os.getenv("PORT", "8080")),
             storage_dir=storage,
             public_base_url=os.getenv("PUBLIC_BASE_URL", "").strip(),
-            brand_name=os.getenv("BRAND_NAME", "Yashvriddhi").strip(),
+            brand_name=os.getenv("BRAND_NAME", "OM SHREE").strip(),
             whatsapp_number=os.getenv("WHATSAPP_NUMBER", "919876543210").strip(),
             instagram_url=os.getenv("INSTAGRAM_URL", "").strip(),
             gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),

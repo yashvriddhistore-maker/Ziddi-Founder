@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Yashvriddhi Cloud-Ready Web App: 9-Stage Editable Video Pipeline + Post-Click Landing Page."""
+"""OM SHREE Cloud-Ready Web App: 9-Stage Editable Video Pipeline + Post-Click Landing Page."""
 
 from __future__ import annotations
 
