@@ -216,6 +216,12 @@
     <button class="nav-btn" onclick="scrollToZone('finalZone')">🎬 Final Output & OK</button>
     <button class="nav-btn" onclick="scrollToZone('pipelineZone')">🧩 9-Stage Editor</button>
 
+    <div class="nav-section">Server &amp; Sync</div>
+    <button class="nav-btn" id="sideSwitchBtn" onclick="switchServer()">🔄 Switch Server</button>
+    <button class="nav-btn" onclick="exportQueue()">⬇️ Export Queue JSON</button>
+    <button class="nav-btn" onclick="document.getElementById('importJsonInput').click()">⬆️ Import Queue JSON</button>
+    <input type="file" id="importJsonInput" accept=".json" style="display:none" onchange="importQueueFile(event)" />
+
     <div class="nav-section">Video Queue</div>
     <div class="sidebar-queue" id="sidebarQueue">
       <div style="font-size:12px;opacity:.75;padding:8px">Loading...</div>
@@ -225,7 +231,11 @@
   <!-- Main Workspace -->
   <div class="main" id="top">
     <div class="topbar">
-      <div style="font-weight:700;font-size:14px">{{ brand }} · AIDA Sanatan Video Automation</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-weight:700;font-size:14px">{{ brand }} · AIDA Video Studio</span>
+        <span id="serverBadge" style="font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.35)">Detecting Server...</span>
+        <button id="topSwitchBtn" onclick="switchServer()" style="cursor:pointer;font-size:12px;font-weight:700;padding:5px 12px;border-radius:999px;background:#FEF3C7;color:#92400E;border:none">Switch Server</button>
+      </div>
       <div style="display:flex;align-items:center;gap:10px">
         <div class="narrator-pill">
           <img src="/media/0/narrator" alt="{{ narrator.name }}" onerror="this.style.display='none'" />
@@ -708,6 +718,61 @@ async function startAllDrafts() {
   loadAll(false);
 }
 
+const CLOUD_URL = "https://omshree-video-studio.onrender.com";
+const LOCAL_URL = "http://127.0.0.1:8080";
+const IS_LOCAL = ["127.0.0.1", "localhost"].includes(window.location.hostname) || window.location.hostname.startsWith("192.168.");
+
+function initServerSwitcher() {
+  const badge = document.getElementById("serverBadge");
+  const topBtn = document.getElementById("topSwitchBtn");
+  const sideBtn = document.getElementById("sideSwitchBtn");
+  if (IS_LOCAL) {
+    badge.textContent = "💻 Local Fast PC Mode (Bulk Ready)";
+    topBtn.textContent = "☁️ Switch to Cloud (Render)";
+    sideBtn.textContent = "☁️ Switch to Cloud Server";
+  } else {
+    badge.textContent = "☁️ Cloud Server Mode (Render)";
+    topBtn.textContent = "💻 Switch to Local PC (Fast Bulk)";
+    sideBtn.textContent = "💻 Switch to Local PC";
+  }
+}
+
+function switchServer() {
+  const target = IS_LOCAL ? CLOUD_URL : LOCAL_URL;
+  window.open(target, "_blank");
+}
+
+async function exportQueue() {
+  const r = await fetch("/api/projects/export");
+  const d = await r.json();
+  const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "omshree_queue_export.json";
+  a.click();
+  toast(`Exported ${d.exported_count} project(s)! Import this file on your other server.`);
+}
+
+async function importQueueFile(ev) {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  try {
+    const parsed = JSON.parse(await f.text());
+    const r = await fetch("/api/projects/import", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ projects: parsed.projects || [], auto_start: false }),
+    });
+    const d = await r.json();
+    toast(`Imported ${d.imported_count} project(s)! Click Render All Pending Drafts to start bulk production.`);
+    loadAll(true);
+  } catch (e) {
+    toast("Invalid JSON file: " + e.message);
+  }
+  ev.target.value = "";
+}
+
+initServerSwitcher();
 setInterval(() => { if (state.projects.some(p => p.status === "Processing" || p.status === "Queued")) loadAll(false); }, 4000);
 loadAll(true);
 </script>

@@ -477,6 +477,68 @@ def api_start_all_drafts():
     return jsonify({"queued_count": len(drafts), "queue_size": _render_queue.qsize()})
 
 
+@app.route("/api/projects/export", methods=["GET"])
+def api_export_queue():
+    """Export all projects (topics, outlines, scripts, storyboards) as portable JSON for Cloud <-> Local sync."""
+    items = []
+    for p in db.list_projects():
+        items.append(
+            {
+                "slug": p["slug"],
+                "topic": p["topic"],
+                "format_key": p["format_key"],
+                "language": p["language"],
+                "item_focus": p["item_focus"],
+                "origin_context": p["origin_context"],
+                "granth_ref": p["granth_ref"],
+                "cta_url": p.get("cta_url", ""),
+                "outline_json": p.get("outline_json"),
+                "next_video_ideas_json": p.get("next_video_ideas_json"),
+                "script_json": p.get("script_json"),
+                "storyboard_json": p.get("storyboard_json"),
+                "metadata_text": p.get("metadata_text", ""),
+            }
+        )
+    return jsonify({"brand": _cfg().brand_name, "exported_count": len(items), "projects": items})
+
+
+@app.route("/api/projects/import", methods=["POST"])
+def api_import_queue():
+    """Import exported queue JSON from Cloud -> Local (or Local -> Cloud)."""
+    data = request.get_json(force=True, silent=True) or {}
+    items = data.get("projects") or []
+    auto_start = bool(data.get("auto_start", False))
+    created = []
+    for item in items:
+        topic = (item.get("topic") or "").strip()
+        if not topic:
+            continue
+        pid = db.create_project(
+            {
+                "slug": item.get("slug") or slugify(topic),
+                "topic": topic,
+                "format_key": item.get("format_key") if item.get("format_key") in VIDEO_FORMATS else "detailed",
+                "language": item.get("language") or "hi",
+                "item_focus": item.get("item_focus") or "",
+                "origin_context": item.get("origin_context") or "",
+                "granth_ref": item.get("granth_ref") or "",
+                "cta_url": item.get("cta_url") or "",
+                "outline_json": item.get("outline_json"),
+                "next_video_ideas_json": item.get("next_video_ideas_json"),
+                "script_json": item.get("script_json"),
+                "storyboard_json": item.get("storyboard_json"),
+                "metadata_text": item.get("metadata_text") or "",
+                "status": "Draft",
+                "current_stage": "storyboard" if item.get("storyboard_json") else "topic_input",
+                "progress": "Imported — ready to render",
+            }
+        )
+        if auto_start:
+            enqueue_render(pid, offline_mode=False)
+        created.append(pid)
+    return jsonify({"imported_count": len(created), "project_ids": created}), 201
+
+
 @app.route("/api/projects/<int:pid>/approve", methods=["POST"])
 def api_approve(pid: int):
     """Stage 8: Human Final Approval Gate ('OK' required before Stage 9 auto-posting)."""
