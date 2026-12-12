@@ -248,20 +248,17 @@ Valid categories: {", ".join(VALID_CATEGORIES)}."""
             vm = "cloned"
 
     new_rules = []
-    if allow_save_rule and len(user_message.strip()) >= 8 and not should_rebuild:
+    if allow_save_rule and len(user_message.strip()) >= 18 and not should_rebuild and not any(
+        g in low for g in ("sunai", "hello", "hi ", "namaste", "test", "ok", "okay", "ओके", "सुनाई")
+    ):
         new_rules.append({"category": cats[0], "rule_text": user_message.strip()[:220]})
 
-    key_note = (
-        ""
-        if cfg.gemini_api_key
-        else "\n\n*(Tip: Render/Local `.env` mein `GEMINI_API_KEY` set karne par main full Gemini AI ke saath aapki scripts & visuals live rewrite kar paunga.)*"
-    )
-    reply = (
-        f"Maine aapka feedback [{', '.join(cats)}] note kar liya hai."
-        + (f"\n• Kaizen Memory mein rule save kar diya gaya hai taaki aage ke videos mein apply ho." if new_rules else "")
-        + ("\n• Aapke kehne par video rebuild queue kar raha hoon." if should_rebuild else "\n• Jab saare changes final ho jayein, 'Rebuild Video' click kar dijiyega.")
-        + key_note
-    )
+    if any(g in low for g in ("sunai", "सुनाई", "hello", "namaste", "नमस्ते", "hi")):
+        reply = "Haan, bilkul sunai de raha hai! Bataiye, is video mein kya change ya improve karna hai?"
+    elif should_rebuild:
+        reply = "Theek hai, main video rebuild start kar raha hoon."
+    else:
+        reply = "Samajh gaya! Maine aapki baat note kar li hai. Kuch aur batana ho toh boliye, ya jab ready hon tab Rebuild daba dijiyega."
     return {
         "reply": reply,
         "categories": cats,

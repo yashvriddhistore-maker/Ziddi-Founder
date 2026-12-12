@@ -524,45 +524,20 @@
             </div>
           </div>
 
-          <!-- SHREE — Self-Learning AI Studio Agent (ALWAYS VISIBLE) -->
+          <!-- SHREE — Ultra-Clean Voice & Chat Studio Agent -->
           <div class="kaizen-box" id="kaizenBox">
             <div class="kaizen-head">
-              <div>
-                <b style="color:#065F46;font-size:14.5px">✨ SHREE</b>
-                <span style="font-size:11.5px;color:#475569;margin-left:6px">Aapka AI Creative Agent · Bol kar ya likh kar baat karein</span>
-              </div>
-              <span class="status-tag st-ok" id="kaizenRuleCount" style="display:none;cursor:pointer" onclick="toggleKaizenRules()" title="Click to view/hide learned rules">0 Rules</span>
+              <b style="color:#065F46;font-size:15px">✨ SHREE</b>
+              <span class="status-tag st-ok" id="kaizenRuleCount" style="display:none"></span>
             </div>
             <div class="kaizen-msgs" id="kaizenMsgs">
-              <div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Mujhse bilkul Gemini ki tarah baat karein — script, voice modulation, narrator look, ya visuals par koi bhi feedback dein. Main script/storyboard live update karunga aur aapke Brand Rules hamesha yaad rakhunga!</div>
+              <div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Bol kar ya likh kar bataiye, kya karna hai?</div>
             </div>
-            <div class="k-chips">
-              <span class="k-chip" onclick="fillKaizen('Script me direct claims hatao, sirf Shastra aur parampara ke hisaab se natural Hindi likho')">📜 Script Polish</span>
-              <span class="k-chip" onclick="fillKaizen('Har scene ka visual sirf is topic se strictly match hona chahiye, koi off-topic cheez mat dikhao')">🖼️ Strict Topic Visuals</span>
-              <span class="k-chip" onclick="fillKaizen('Voice modulation aur pauses ke liye sentences ko natural rhythm me likho, flat tempo mat rakho')">🎙️ Voice Modulation</span>
-              <span class="k-chip" onclick="fillKaizen('Motion bahut slight aur slow calming rakho, divine warm colors ke saath')">🎬 Calm Divine Frame</span>
-            </div>
-            <textarea id="kaizenInput" style="min-height:56px;margin-top:0" placeholder="SHREE se bol kar (🎙️) ya type karke baat karein... (Enter dabakar bhejein)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:#065F46;cursor:pointer">
-                  <input type="checkbox" id="chkKaizenLearn" checked style="width:auto" />
-                  <span>🧠 Kaizen Learn</span>
-                </label>
-                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:#065F46;cursor:pointer" title="SHREE ka jawaab aawaz me sunein">
-                  <input type="checkbox" id="chkShreeSpeak" style="width:auto" />
-                  <span>🔊 SHREE Voice Reply</span>
-                </label>
-                <select id="shreeMicLang" style="width:auto;padding:4px 8px;font-size:11.5px;border-radius:8px;border:1px solid #A7F3D0;background:#FFF">
-                  <option value="hi-IN" selected>🇮🇳 Hindi / Hinglish</option>
-                  <option value="en-IN">🇮🇳 English (India)</option>
-                </select>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn" id="btnShreeMic" onclick="toggleShreeMic()" style="background:#ECFDF5;border-color:#10B981;color:#065F46;font-weight:700">🎙️ Speak to SHREE</button>
-                <button class="btn btn-primary" id="btnKaizenSend" onclick="sendKaizenChat(false)">💬 Ask SHREE</button>
-                <button class="btn btn-emerald" id="btnKaizenRebuild" onclick="rebuildFromKaizen()">🔄 Rebuild Video</button>
-              </div>
+            <textarea id="kaizenInput" style="min-height:52px;margin-top:0" placeholder="SHREE se baat karein..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
+            <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button class="btn" id="btnShreeMic" onclick="toggleShreeMic()" style="background:#ECFDF5;border-color:#10B981;color:#065F46;font-weight:700">🎙️ Speak</button>
+              <button class="btn btn-primary" id="btnKaizenSend" onclick="sendKaizenChat(false)">Send</button>
+              <button class="btn btn-emerald" id="btnKaizenRebuild" onclick="rebuildFromKaizen()">🔄 Rebuild</button>
             </div>
             <div class="k-rules" id="kaizenRulesList" style="display:none"></div>
           </div>
@@ -990,10 +965,10 @@ async function loadKaizen(pid) {
     const box = document.getElementById("kaizenMsgs");
     if (box) {
       if (!msgs.length) {
-        box.innerHTML = `<div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Mujhse bilkul Gemini ki tarah baat karein — script, voice modulation, narrator look, ya visuals par koi bhi feedback dein. Main script/storyboard live update karunga aur aapke Brand Rules hamesha yaad rakhunga!</div>`;
+        box.innerHTML = `<div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Bol kar ya likh kar bataiye, kya karna hai?</div>`;
       } else {
         box.innerHTML = msgs.map(m =>
-          `<div class="k-msg ${m.role === 'user' ? 'k-user' : 'k-coach'}" style="white-space:pre-wrap">${m.category ? `<div style="font-size:10px;opacity:.75;font-weight:700;margin-bottom:2px">[${esc(m.category)}]</div>` : ""}${esc(m.message)}</div>`
+          `<div class="k-msg ${m.role === 'user' ? 'k-user' : 'k-coach'}" style="white-space:pre-wrap">${esc(m.message)}</div>`
         ).join("");
       }
       box.scrollTop = box.scrollHeight;
@@ -1047,7 +1022,7 @@ async function sendKaizenChat(autoRebuild = false) {
     await loadAll(false);
     await loadKaizen(state.selectedId);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "💬 Ask SHREE"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Send"; }
   }
 }
 
@@ -1068,7 +1043,7 @@ function toggleShreeMic() {
     _shreeListening = false;
     try { _shreeRec.stop(); } catch (_) {}
     if (btn) {
-      btn.textContent = "🎙️ Speak to SHREE";
+      btn.textContent = "🎙️ Speak";
       btn.style.background = "#ECFDF5";
       btn.style.borderColor = "#10B981";
       btn.style.color = "#065F46";
@@ -1114,7 +1089,7 @@ function toggleShreeMic() {
   rec.onerror = (ev) => {
     _shreeListening = false;
     if (btn) {
-      btn.textContent = "🎙️ Speak to SHREE";
+      btn.textContent = "🎙️ Speak";
       btn.style.background = "#ECFDF5";
       btn.style.borderColor = "#10B981";
       btn.style.color = "#065F46";
@@ -1130,7 +1105,7 @@ function toggleShreeMic() {
     if (_shreeListening) {
       _shreeListening = false;
       if (btn) {
-        btn.textContent = "🎙️ Speak to SHREE";
+        btn.textContent = "🎙️ Speak";
         btn.style.background = "#ECFDF5";
         btn.style.borderColor = "#10B981";
         btn.style.color = "#065F46";
