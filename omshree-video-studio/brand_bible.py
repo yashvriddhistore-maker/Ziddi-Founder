@@ -29,6 +29,11 @@ BRAND_BIBLE: Dict[str, Any] = {
         "body": "100% unique, topic-specific script & strictly subject-matched visuals throughout",
         "closing": "Fixed, clear CTA + gentle warm sign-off music swell at the end",
     },
+    "voice_policy": {
+        "engine": "Free Offline Local Voice Clone (Coqui XTTS-v2 via local_voice_clone.py) using Rahul Vats' real voice sample",
+        "paid_apis": "STRICTLY NO ElevenLabs or paid TTS APIs. Always use the free offline local clone system.",
+        "delivery": "Natural human modulation, varied pacing, brief strategic pauses, emphasis — never flat monotone AI tempo.",
+    },
     "strict_donts": [
         "NO flat, monotone, single-tempo narration — use natural voice modulation, varied pacing (faster/slower where natural), tone variation, emphasis on key words, and strategic brief silences/pauses.",
         "NO direct or guaranteed miraculous claims (NEVER say '4-mukhi pehanne se yeh ho jata hai' or '5-mukhi pehanne se yeh hoega'). Always frame respectfully via Sanatan tradition/scripture ('शास्त्रों और ऋषि परंपरा में माना जाता है...').",
