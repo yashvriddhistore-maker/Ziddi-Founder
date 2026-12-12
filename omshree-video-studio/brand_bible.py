@@ -9,7 +9,7 @@ BRAND_BIBLE: Dict[str, Any] = {
     "brand_name": "OM SHREE",
     "narrator_character_sheet": {
         "name": "Rahul Vats",
-        "age": 38,
+        "age": 45,
         "complexion": "Natural Indian wheatish-fair (not overly pale/fair)",
         "look": "Dignified, trustworthy traditional Pandit-ji appearance",
         "attire": "Sattvik, clean traditional Pandit-ji attire (simple kurta, angavastram/shawl, subtle tilak)",
