@@ -486,8 +486,23 @@
             <div class="output-placeholder">
               <div style="font-size:32px;margin-bottom:6px">🎬</div>
               <b>Final Output Space</b>
-              <span style="font-size:12.5px;margin-top:4px">Create a topic on the left and click <b>Plan + Render Video</b> to see the finished video &amp; thumbnail here.</span>
+              <span style="font-size:12.5px;margin-top:4px">Use the 3-Part Quality Flow below (Part 1 Audio → Part 2 Visuals → Part 3 Assemble) or chat with <b>SHREE</b> anytime.</span>
             </div>
+          </div>
+
+          <!-- 3-PART QUALITY-FIRST WORKFLOW PANEL -->
+          <div style="margin-top:12px;padding:12px;border:1.5px solid #CBD5E1;border-radius:12px;background:#F8FAFC">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <b style="font-size:13.5px;color:#0F172A">🎯 3-Part Quality Flow (Zero Compromise)</b>
+              <span style="font-size:11.5px;color:#475569">Pehle Audio lock karein → Phir har Scene ka Visual check/replace karein → Phir Final Video banayein</span>
+            </div>
+            <div class="row" style="margin-top:0">
+              <button class="btn" id="btnPart1Audio" onclick="runPart1Audio(false)">1️⃣ Part 1: Preview Audio</button>
+              <button class="btn" id="btnPart2Visuals" onclick="runPart2Visuals(false)">2️⃣ Part 2: Preview Scene Visuals</button>
+              <button class="btn btn-primary" id="btnPart3Assemble" onclick="runPart3Assemble('preview')">3️⃣ Part 3: Assemble Video</button>
+            </div>
+            <div id="part1AudioGrid" style="display:none;margin-top:10px;display:none;flex-direction:column;gap:8px"></div>
+            <div id="part2VisualGrid" style="display:none;margin-top:10px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px"></div>
           </div>
 
           <div id="finalControls" style="display:none">
@@ -509,37 +524,37 @@
             </div>
           </div>
 
-          <!-- Kaizen Self-Learning AI Studio Agent (ALWAYS VISIBLE) -->
+          <!-- SHREE — Self-Learning AI Studio Agent (ALWAYS VISIBLE) -->
           <div class="kaizen-box" id="kaizenBox">
-              <div class="kaizen-head">
-                <div>
-                  <b style="color:#065F46;font-size:14px">🤖 OM SHREE Kaizen AI Agent</b>
-                  <span style="font-size:11.5px;color:#475569;margin-left:6px">Gemini-powered chat · Script/Visuals live edit karein aur permanent Kaizen rules sikhayein</span>
-                </div>
-                <span class="status-tag st-ok" id="kaizenRuleCount">0 Rules Learned</span>
+            <div class="kaizen-head">
+              <div>
+                <b style="color:#065F46;font-size:14.5px">✨ SHREE</b>
+                <span style="font-size:11.5px;color:#475569;margin-left:6px">Aapka AI Creative Agent · Script/Visuals live edit karein aur permanent rules sikhayein</span>
               </div>
-              <div class="kaizen-msgs" id="kaizenMsgs">
-                <div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main aapka OM SHREE Kaizen AI Agent hoon. Mujhse bilkul Gemini ki tarah baat karein — script tone, visuals, narrator style, ya pacing par koi bhi feedback dein. Main script/storyboard live update karunga aur aapke rules hamesha ke liye yaad rakhunga. Jab sab changes final ho jayein, tab 'Rebuild Video' click kar dijiyega!</div>
-              </div>
-              <div class="k-chips">
-                <span class="k-chip" onclick="fillKaizen('Script thodi aur conversational aur natural Hindi me rakho, robotic textbook style hatao')">📜 Natural Script Tone</span>
-                <span class="k-chip" onclick="fillKaizen('Visuals me generic stock clips hatao, sirf topic se jude authentic close-up aur warm temple visuals dikhao')">🖼️ Authentic Visuals</span>
-                <span class="k-chip" onclick="fillKaizen('Opening hook ko 5 second ka crisp aur intriguing banao')">⚡ Crisp Hook</span>
-                <span class="k-chip" onclick="fillKaizen('Har scene me smooth Ken Burns zoom/pan aur gentle crossfade motion rakho')">🎬 Smooth VFX Motion</span>
-              </div>
-              <textarea id="kaizenInput" style="min-height:56px;margin-top:0" placeholder="Agent se baat karein... (Enter dabakar bhejein, Shift+Enter nayi line ke liye)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
-                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:#065F46;cursor:pointer">
-                  <input type="checkbox" id="chkKaizenLearn" checked style="width:auto" />
-                  <span>🧠 Auto-learn permanent Kaizen rules for all future videos</span>
-                </label>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button class="btn btn-primary" id="btnKaizenSend" onclick="sendKaizenChat(false)">💬 Chat / Apply</button>
-                  <button class="btn btn-emerald" id="btnKaizenRebuild" onclick="rebuildFromKaizen()">🔄 Rebuild Video</button>
-                </div>
-              </div>
-              <div class="k-rules" id="kaizenRulesList"></div>
+              <span class="status-tag st-ok" id="kaizenRuleCount">0 Rules Learned</span>
             </div>
+            <div class="kaizen-msgs" id="kaizenMsgs">
+              <div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Mujhse bilkul Gemini ki tarah baat karein — script, voice modulation, narrator look, ya visuals par koi bhi feedback dein. Main script/storyboard live update karunga aur aapke Brand Rules hamesha yaad rakhunga!</div>
+            </div>
+            <div class="k-chips">
+              <span class="k-chip" onclick="fillKaizen('Script me direct claims hatao, sirf Shastra aur parampara ke hisaab se natural Hindi likho')">📜 Script Polish</span>
+              <span class="k-chip" onclick="fillKaizen('Har scene ka visual sirf is topic se strictly match hona chahiye, koi off-topic cheez mat dikhao')">🖼️ Strict Topic Visuals</span>
+              <span class="k-chip" onclick="fillKaizen('Voice modulation aur pauses ke liye sentences ko natural rhythm me likho, flat tempo mat rakho')">🎙️ Voice Modulation</span>
+              <span class="k-chip" onclick="fillKaizen('Motion bahut slight aur slow calming rakho, divine warm colors ke saath')">🎬 Calm Divine Frame</span>
+            </div>
+            <textarea id="kaizenInput" style="min-height:56px;margin-top:0" placeholder="SHREE se baat karein... (Enter dabakar bhejein, Shift+Enter nayi line ke liye)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:#065F46;cursor:pointer">
+                <input type="checkbox" id="chkKaizenLearn" checked style="width:auto" />
+                <span>🧠 SHREE is rule ko aage ke sabhi videos ke liye yaad rakhe</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-primary" id="btnKaizenSend" onclick="sendKaizenChat(false)">💬 Ask SHREE</button>
+                <button class="btn btn-emerald" id="btnKaizenRebuild" onclick="rebuildFromKaizen()">🔄 Rebuild Video</button>
+              </div>
+            </div>
+            <div class="k-rules" id="kaizenRulesList"></div>
+          </div>
         </section>
       </div>
 
@@ -964,7 +979,7 @@ async function loadKaizen(pid) {
     const box = document.getElementById("kaizenMsgs");
     if (box) {
       if (!msgs.length) {
-        box.innerHTML = `<div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main aapka OM SHREE Kaizen AI Agent hoon. Mujhse bilkul Gemini ki tarah baat karein — script tone, visuals, narrator style, ya pacing par koi bhi feedback dein. Main script/storyboard live update karunga aur aapke rules hamesha ke liye yaad rakhunga. Jab sab changes final ho jayein, tab 'Rebuild Video' click kar dijiyega!</div>`;
+        box.innerHTML = `<div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Mujhse bilkul Gemini ki tarah baat karein — script, voice modulation, narrator look, ya visuals par koi bhi feedback dein. Main script/storyboard live update karunga aur aapke Brand Rules hamesha yaad rakhunga!</div>`;
       } else {
         box.innerHTML = msgs.map(m =>
           `<div class="k-msg ${m.role === 'user' ? 'k-user' : 'k-coach'}" style="white-space:pre-wrap">${m.category ? `<div style="font-size:10px;opacity:.75;font-weight:700;margin-bottom:2px">[${esc(m.category)}]</div>` : ""}${esc(m.message)}</div>`
@@ -1018,8 +1033,105 @@ async function sendKaizenChat(autoRebuild = false) {
     await loadAll(false);
     await loadKaizen(state.selectedId);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "💬 Chat / Apply"; }
+    if (btn) { btn.disabled = false; btn.textContent = "💬 Ask SHREE"; }
   }
+}
+
+async function runPart1Audio(force = false) {
+  if (!state.selectedId) return toast("Pehle koi video project select ya create karein!");
+  const btn = document.getElementById("btnPart1Audio");
+  const grid = document.getElementById("part1AudioGrid");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Generating Part 1 Audio..."; }
+  try {
+    const voice_mode = document.getElementById("inVoiceMode") ? document.getElementById("inVoiceMode").value : undefined;
+    const r = await fetch(`/api/projects/${state.selectedId}/part1/audio`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ force, voice_mode }),
+    });
+    const d = await r.json();
+    if (!r.ok) return toast(d.error || "Part 1 audio failed");
+    const items = d.audio_scenes || [];
+    grid.style.display = "flex";
+    grid.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:12.5px;color:#065F46">🎙️ Part 1: Scene-by-Scene Audio (${items.length} scenes) — Sun kar verify karein ya apni real human voice upload karein:</b><button class="btn" style="padding:4px 8px;font-size:11px" onclick="runPart1Audio(true)">↻ Regenerate All</button></div>` + items.map(it => `
+      <div style="background:#FFF;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:12px">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+          <b>Scene ${it.scene_id}: ${esc(it.title)} (${it.duration_sec}s)</b>
+          <label class="btn" style="padding:3px 8px;font-size:11px;margin:0;cursor:pointer">⬆️ Upload Human Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadPart1Audio(${it.scene_id}, this)" /></label>
+        </div>
+        <div style="color:#475569;margin:4px 0">${esc(it.narration)}</div>
+        <audio controls style="width:100%;height:32px" src="${it.audio_url}?t=${Date.now()}"></audio>
+      </div>
+    `).join("");
+    toast("🎙️ Part 1 Audio ready! Har scene sun kar check karein.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "1️⃣ Part 1: Preview Audio"; }
+  }
+}
+
+async function uploadPart1Audio(sceneId, inputEl) {
+  const file = inputEl.files && inputEl.files[0];
+  if (!file || !state.selectedId) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  const r = await fetch(`/api/projects/${state.selectedId}/part1/audio/${sceneId}/upload`, { method: "POST", body: fd });
+  if (!r.ok) return toast("Audio upload failed");
+  toast(`✅ Scene ${sceneId} human voice locked!`);
+  runPart1Audio(false);
+}
+
+async function runPart2Visuals(force = false) {
+  if (!state.selectedId) return toast("Pehle koi video project select ya create karein!");
+  const btn = document.getElementById("btnPart2Visuals");
+  const grid = document.getElementById("part2VisualGrid");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading Part 2 Visuals..."; }
+  try {
+    const r = await fetch(`/api/projects/${state.selectedId}/part2/visuals`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ force }),
+    });
+    const d = await r.json();
+    if (!r.ok) return toast(d.error || "Part 2 visuals failed");
+    const items = d.visual_scenes || [];
+    grid.style.display = "grid";
+    grid.innerHTML = items.map(it => `
+      <div style="background:#FFF;border:1px solid var(--border);border-radius:8px;padding:6px;font-size:11.5px;display:flex;flex-direction:column;gap:4px">
+        <b>Scene ${it.scene_id}</b>
+        ${it.is_video
+          ? `<video muted loop autoplay playsinline style="width:100%;height:105px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}"></video>`
+          : `<img style="width:100%;height:105px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}" alt="Scene ${it.scene_id}" />`}
+        <div style="color:#475569;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(it.title)}">${esc(it.title)}</div>
+        <label class="btn" style="padding:3px 6px;font-size:11px;margin:0;text-align:center;cursor:pointer">⬆️ Replace Visual<input type="file" accept="image/*,video/*" style="display:none" onchange="uploadPart2Visual(${it.scene_id}, this)" /></label>
+      </div>
+    `).join("");
+    toast("🖼️ Part 2 Visuals ready! Kisi bhi scene ko 1-click replace kar sakte hain.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "2️⃣ Part 2: Preview Scene Visuals"; }
+  }
+}
+
+async function uploadPart2Visual(sceneId, inputEl) {
+  const file = inputEl.files && inputEl.files[0];
+  if (!file || !state.selectedId) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  const r = await fetch(`/api/projects/${state.selectedId}/part2/visual/${sceneId}/upload`, { method: "POST", body: fd });
+  if (!r.ok) return toast("Visual upload failed");
+  toast(`✅ Scene ${sceneId} visual locked!`);
+  runPart2Visuals(false);
+}
+
+async function runPart3Assemble(quality = "preview") {
+  if (!state.selectedId) return toast("Pehle koi video project select ya create karein!");
+  const r = await fetch(`/api/projects/${state.selectedId}/part3/assemble`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ quality }),
+  });
+  if (!r.ok) return toast("Part 3 assembly failed");
+  toast("🎬 Part 3: Final Video Assembly queued with your locked Audio & Visuals!");
+  await loadAll(false);
 }
 
 async function rebuildFromKaizen() {

@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any, Dict, List, Tuple
 
+from brand_bible import brand_bible_prompt_block
 from config import AppConfig, VIDEO_FORMATS
 
 
@@ -189,8 +190,15 @@ def generate_script(
     # Use Gemini 2.5 Flash when API key is configured so Kaizen rules directly shape every new script
     if cfg.gemini_api_key:
         target_scenes = 4 if is_short else 7
-        sys_prompt = f"""You are the lead Hindi/English scriptwriter for {cfg.brand_name} (Narrator: {cfg.narrator.hindi_name} / {cfg.narrator.name}).
-Write a natural, warm, respectful, engaging AIDA video script — NOT robotic textbook prose.
+        sys_prompt = f"""You are the lead Hindi/English scriptwriter for {cfg.brand_name}.
+{brand_bible_prompt_block()}
+
+Write a 100% UNIQUE, topic-specific, natural, respectful AIDA video script — NOT generic boilerplate and NOT robotic textbook prose.
+- Start DIRECTLY with an engaging divine hook on the exact topic (NEVER introduce the narrator by name!).
+- Vary sentence lengths & rhythm so the voice naturally modulates (short punchy questions, calm reflective statements, brief pauses).
+- NEVER make direct miraculous claims ("yeh pehanne se yeh ho jata hai"). Always frame via Sanatan scriptures & tradition.
+- End with the fixed calm CTA to the {cfg.brand_name} landing page.
+
 Return ONLY valid JSON:
 {{
   "sections": [
@@ -198,11 +206,11 @@ Return ONLY valid JSON:
       "aida": "Attention | Interest | Desire | Action",
       "chapter": 1,
       "title": "Short clean chapter/beat title",
-      "narration": "Natural spoken {'Hindi Devanagari' if is_hi else 'English'} narration (calm, conversational, clear pauses, 2-3 sentences)"
+      "narration": "Natural spoken {'Hindi Devanagari' if is_hi else 'English'} narration (2-3 varied-rhythm sentences, NO narrator name intro, NO direct claims)"
     }}
   ]
 }}
-Create exactly {target_scenes} sections following Attention -> Interest -> Desire -> Action. End with a calm CTA to the {cfg.brand_name} landing page."""
+Create exactly {target_scenes} sections following Attention -> Interest -> Desire -> Action."""
         user_prompt = (
             f"Topic: {project['topic']}\nItem: {item}\nOrigin: {origin}\nGranth Ref: {granth}\n"
             f"Format: {'Short 45-60s' if is_short else 'Detailed 135-180s'}\n"
@@ -224,32 +232,59 @@ Create exactly {target_scenes} sections following Attention -> Interest -> Desir
         except Exception as exc:
             print(f"[Script] Gemini failed ({exc}); using structured OM SHREE script template.")
 
+    # Topic-specific knowledge for offline/fallback mode so 4-Mukhi, 5-Mukhi, Shree Yantra, Moti NEVER sound identical
+    low_topic = f"{project.get('topic', '')} {item} {origin}".lower()
+    if any(k in low_topic for k in ("4 mukhi", "4-mukhi", "char mukhi", "चार मुखी", "चारमुखी", "chaturmukhi", "चतुर्मुखी")):
+        t_deity = "चतुर्मुख ब्रह्मा जी और सृजन-तत्व"
+        t_struct = "इसके प्राकृतिक दाने पर स्पष्ट चार ऊर्ध्वाधर रेखाएँ (मुख) होती हैं, जो वेदों के चार ज्ञान-स्तंभों का प्रतीक मानी जाती हैं"
+        t_value = "विद्यार्थियों, विचारकों और रचनात्मक साधकों की परंपरा में इसे स्पष्ट चिंतन, वाणी की शुद्धता और एकाग्र अध्ययन के शांत प्रतीक के रूप में सम्मान दिया जाता है"
+    elif any(k in low_topic for k in ("5 mukhi", "5-mukhi", "panch mukhi", "पांच मुखी", "पांचमुखी", "पाँच मुखी", "panchmukhi")):
+        t_deity = "कालाग्नि रुद्र और पंचतत्व संतुलन"
+        t_struct = "इसके प्राकृतिक दाने पर पाँच स्पष्ट प्राकृतिक रेखाएँ (मुख) होती हैं, जो सृष्टि के पाँच महाभूतों — पृथ्वी, जल, अग्नि, वायु और आकाश — का स्मरण कराती हैं"
+        t_value = "सनातन गृहस्थ और साधना परंपरा में इसे दैनिक जप, आंतरिक शांति और संतुलित दिनचर्या के सहज सहयोगी के रूप में अपनाया जाता है"
+    elif any(k in low_topic for k in ("7 mukhi", "7-mukhi", "sat mukhi", "सात मुखी", "सातमुखी", "saptmukhi")):
+        t_deity = "माँ महालक्ष्मी और सप्तर्षि परंपरा"
+        t_struct = "इसके प्राकृतिक स्वरूप में सात स्पष्ट प्राकृतिक धाराएँ होती हैं, जिन्हें शास्त्रों में सप्त-मातृका और सप्तर्षि कृपा का प्रतीक माना गया है"
+        t_value = "परंपरागत दृष्टि से इसे धैर्य, अनुशासित कर्म और स्थिर समृद्धि के भाव को सुदृढ़ करने वाला पवित्र प्रतीक माना जाता है"
+    elif any(k in low_topic for k in ("shree yantra", "shri yantra", "श्री यंत्र", "श्रीयंत्र", "meru", "मेरु")):
+        t_deity = "त्रिपुरसुंदरी आद्या शक्ति और नौ अंतर्निहित त्रिकोणों की पवित्र ज्यामिति"
+        t_struct = "चार ऊर्ध्वमुखी शिव-त्रिकोण और पाँच अधोमुखी शक्ति-त्रिकोण मिलकर एक सूक्ष्म ब्रह्मांडीय संतुलन की रचना करते हैं"
+        t_value = "वैदिक वास्तु और ध्यान परंपरा में इसे स्थान की सात्विक ऊर्जा, सौम्य व्यवस्था और एकाग्र उपासना का केंद्र माना जाता है"
+    elif any(k in low_topic for k in ("moti", "मोती", "pearl")):
+        t_deity = "चंद्र तत्व और सौम्य जल-ऊर्जा"
+        t_struct = "समुद्री सीप के भीतर प्राकृतिक परतों से निर्मित असली मोती की आभा शांत, कोमल और भीतर से उज्ज्वल होती है"
+        t_value = "भारतीय रत्न-परंपरा में इसे भावनात्मक संतुलन, शांत चित्त और सौम्य संवाद के प्रतीक के रूप में देखा जाता है"
+    else:
+        t_deity = granth
+        t_struct = f"{origin} के कारण {item} की प्राकृतिक बनावट, घनत्व और रेखाओं में विशिष्ट प्रामाणिकता दिखाई देती है"
+        t_value = f"सनातन परंपरा में प्रामाणिक {item} को सात्विक दिनचर्या, धैर्य और शांत एकाग्रता के सहयोगी प्रतीक के रूप में सम्मान दिया जाता है"
+
     if is_hi:
         if is_short:
             sections = [
                 {
                     "aida": "Attention",
                     "chapter": 1,
-                    "title": "सनातन संदर्भ और मुख्य प्रश्न",
-                    "narration": f"नमस्कार, मैं {cfg.narrator.hindi_name}। हमारी सनातन ऋषि-परंपरा में हर रत्न और रुद्राक्ष का आधार श्रद्धा और प्रमाण है। क्या आप {project['topic']} का सही और शांत सत्य जानना चाहते हैं?",
+                    "title": "सीधा प्रश्न और सनातन दृष्टि",
+                    "narration": f"क्या आप जानते हैं — {project['topic']} के बारे में सबसे बड़ा भ्रम क्या है? सनातन ऋषि-परंपरा में इसका आधार चमत्कार के दावे नहीं, बल्कि श्रद्धा और प्रामाणिक समझ है।",
                 },
                 {
                     "aida": "Interest",
                     "chapter": 1,
-                    "title": "उत्पत्ति और अंतर",
-                    "narration": f"संक्षेप में समझें: {origin} के कारण {item} की बनावट और ऊर्जा-गुणों में स्पष्ट अंतर आता है, जिसका उल्लेख {granth} में मिलता है।",
+                    "title": "स्वरूप और शास्त्रीय प्रतीक",
+                    "narration": f"शास्त्रों में इसे {t_deity} से जोड़कर देखा गया है। {t_struct}।",
                 },
                 {
                     "aida": "Desire",
                     "chapter": 2,
-                    "title": "प्रामाणिक महत्व",
-                    "narration": f"असली और प्रमाणित {item} बिना किसी दिखावे के मन की एकाग्रता, अनुशासन और सकारात्मक संकल्प में शांत सहयोग देता है।",
+                    "title": "परंपरागत शांत महत्व",
+                    "narration": f"ध्यान रखें, कोई भी पवित्र वस्तु सीधे किसी चमत्कार की गारंटी नहीं देती — लेकिन {t_value}।",
                 },
                 {
                     "aida": "Action",
                     "chapter": 2,
-                    "title": "नियम और अगला कदम",
-                    "narration": f"खरीदते समय हमेशा स्वतंत्र लैब रिपोर्ट जाँचें। सही मार्गदर्शन के लिए नीचे दिए OM SHREE लिंक पर क्लिक करें — वहाँ आप हमारे गाइड चैटबॉट से बात कर सकते हैं या सीधे ऑर्डर कर सकते हैं।",
+                    "title": "असली पहचान और अगला कदम",
+                    "narration": f"चुनते समय हमेशा स्वतंत्र लैब सर्टिफिकेट और प्राकृतिक बनावट अवश्य जाँचें। प्रामाणिक मार्गदर्शन के लिए नीचे दिए {cfg.brand_name} लिंक पर क्लिक करें — वहाँ आप हमारे गाइड से बात कर सकते हैं या सीधे ऑर्डर कर सकते हैं।",
                 },
             ]
         else:
@@ -257,50 +292,50 @@ Create exactly {target_scenes} sections following Attention -> Interest -> Desir
                 {
                     "aida": "Attention",
                     "chapter": 1,
-                    "title": "अध्याय 1: सनातन ऋषि-परंपरा और सारांश",
-                    "narration": f"नमस्कार, मैं हूँ {cfg.narrator.hindi_name}, {cfg.brand_name} से। हमारी सनातन ऋषि-परंपरा ने प्रकृति के हर रत्न और रुद्राक्ष को केवल आभूषण नहीं, बल्कि साधना और संतुलन का माध्यम माना है। आज हम शांत और स्पष्ट रूप से समझेंगे: {project['topic']}।",
+                    "title": f"{project['topic']} — शांत सत्य",
+                    "narration": f"जब भी {project['topic']} की बात होती है, तो बहुत से दावे सुनाई देते हैं। लेकिन सनातन ऋषि-परंपरा इसे कैसे देखती है? आइए बिना किसी शोर के, शांत और स्पष्ट रूप से समझते हैं।",
                 },
                 {
                     "aida": "Attention",
                     "chapter": 1,
-                    "title": "वीडियो का संक्षिप्त सारांश",
-                    "narration": f"इस वीडियो में अनावश्यक जानकारी नहीं होगी। हम केवल चार मुख्य बिंदु समझेंगे: पहला उत्पत्ति और क्षेत्रीय अंतर, दूसरा ऐतिहासिक व देव-तत्व संदर्भ, तीसरा शांत व्यावहारिक महत्व, और चौथा असली पहचान के नियम व अगला कदम।",
+                    "title": "इस वीडियो का स्पष्ट सार",
+                    "narration": f"आज हम केवल चार मुख्य बिंदु समझेंगे — इसकी प्राकृतिक बनावट, इसका शास्त्रीय प्रतीक, परंपरागत शांत उपयोग, और असली पहचान के नियम।",
                 },
                 {
                     "aida": "Interest",
                     "chapter": 2,
-                    "title": "अध्याय 2: उत्पत्ति और क्षेत्रीय अंतर",
-                    "narration": f"अब अध्याय दो: उत्पत्ति और भौगोलिक अंतर। {origin} के वातावरण, मिट्टी और प्राकृतिक परिपक्वता के कारण {item} के आकार, घनत्व और स्पष्ट रेखाओं में स्वाभाविक अंतर दिखता है। यही भौगोलिक प्रमाण इसकी असली पहचान की पहली सीढ़ी है।",
+                    "title": "प्राकृतिक बनावट और उत्पत्ति",
+                    "narration": f"सबसे पहले इसकी पहचान समझिए। {t_struct}। {origin} के वातावरण के कारण इसकी प्राकृतिक संरचना और स्पष्टता का विशेष महत्व माना गया है।",
                 },
                 {
                     "aida": "Interest",
                     "chapter": 2,
-                    "title": "ऐतिहासिक व शास्त्रीय संदर्भ",
-                    "narration": f"{granth} के अनुसार, जब कोई साधक शुद्ध भाव और सही जानकारी के साथ इसे अपनाता है, तो यह उसकी नियमित ध्यान-प्रक्रिया और मानसिक स्थिरता का सम्मानजनक प्रतीक बन जाता है।",
+                    "title": "शास्त्रीय एवं देव-तत्व संदर्भ",
+                    "narration": f"{granth} में इसका संबंध {t_deity} से बताया गया है। जब कोई साधक शुद्ध भाव और सही जानकारी के साथ इसे अपनाता है, तो यह उसकी नियमित ध्यान-प्रक्रिया का सम्मानजनक आधार बनता है।",
                 },
                 {
                     "aida": "Desire",
                     "chapter": 3,
-                    "title": "अध्याय 3: प्रामाणिक मूल्य और शांत उपयोग",
-                    "narration": f"अध्याय तीन: इसका वास्तविक मूल्य क्या है? याद रखें, कोई भी रत्न या रुद्राक्ष रातोरात चमत्कार का दावा नहीं करता। बल्कि यह आपकी सात्विक दिनचर्या, धैर्य और संकल्प को शांत दिशा देने में सहायक माना जाता है।",
+                    "title": "परंपरागत मूल्य — बिना किसी अतिशयोक्ति के",
+                    "narration": f"एक बात बहुत स्पष्ट समझना आवश्यक है — हम कभी यह सीधा दावा नहीं करते कि केवल इसे धारण करने से रातोरात सब बदल जाएगा। बल्कि {t_value}।",
                 },
                 {
                     "aida": "Desire",
                     "chapter": 3,
-                    "title": "किसे और कैसे विचार करना चाहिए",
-                    "narration": f"जो लोग मानसिक शांति, एकाग्रता और प्रामाणिक वैदिक परंपरा से जुड़ना चाहते हैं, वे अनुभवी मार्गदर्शन के साथ प्राकृतिक {item} चुनने पर विचार करते हैं। विस्तार से जुड़े अन्य उप-विषय हम इस श्रृंखला के अगले वीडियो में लेंगे।",
+                    "title": "सही दृष्टिकोण और नियम",
+                    "narration": f"असली प्रभाव हमेशा आपके अनुशासन, सात्विक आचरण और सही चुनाव से जुड़ा होता है। इस विषय के अन्य गहरे पहलुओं को हम इस श्रृंखला के अगले वीडियो में लेंगे।",
                 },
                 {
                     "aida": "Action",
                     "chapter": 4,
-                    "title": "अध्याय 4: असली पहचान और नियम",
-                    "narration": f"अध्याय चार सबसे आवश्यक है: असली पहचान और नियम। हमेशा स्वतंत्र लैब सर्टिफिकेट, प्राकृतिक बनावट और पक्का बिल जाँचें। दरार या कृत्रिम रंग वाले नमूनों से बचें और स्वच्छता के साथ धारण करें।",
+                    "title": "असली पहचान के प्रमाण",
+                    "narration": f"खरीदते समय हमेशा स्वतंत्र लैब सर्टिफिकेट, प्राकृतिक बनावट और पारदर्शी स्रोत की जाँच करें। कृत्रिम रंग, चिपकाई गई रेखाओं या दरार वाले नमूनों से बचें।",
                 },
                 {
                     "aida": "Action",
                     "chapter": 4,
-                    "title": "अगला कदम — OM SHREE लैंडिंग पेज",
-                    "narration": f"सही और प्रमाणित चुनाव के लिए डिस्क्रिप्शन में दिए {cfg.brand_name} लिंक पर क्लिक करें। हमारे पेज पर आप दो काम कर सकते हैं: हमारे गाइड चैटबॉट से अपने प्रश्न पूछ सकते हैं, या सीधे प्रमाणित {item} का ऑर्डर दे सकते हैं। नमस्कार।",
+                    "title": f"अगला कदम — {cfg.brand_name}",
+                    "narration": f"प्रामाणिक जानकारी और शुद्ध विकल्प के लिए नीचे डिस्क्रिप्शन में दिए {cfg.brand_name} लिंक पर जाएँ — वहाँ आप हमारे गाइड से प्रश्न पूछ सकते हैं, या सीधे प्रमाणित {item} चुन सकते हैं।",
                 },
             ]
     else:

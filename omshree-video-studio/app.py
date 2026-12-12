@@ -18,7 +18,8 @@ from typing import Any, Dict, List
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 
 import db
-from config import ASSETS_DIR, AppConfig, PALETTE, PIPELINE_STAGES, VIDEO_FORMATS
+from brand_bible import BRAND_BIBLE
+from config import ASSETS_DIR, AppConfig, PALETTE, PIPELINE_STAGES, VIDEO_FORMATS, find_ffmpeg
 from engine.aida_planner import (
     build_metadata_text,
     generate_outline,
@@ -404,7 +405,8 @@ def api_health():
     return jsonify(
         {
             "ok": True,
-            "build": "kaizen-v2-real-eta",
+            "build": "shree-3part-v3",
+            "agent_name": BRAND_BIBLE["agent_name"],
             "brand": cfg.brand_name,
             "system_type": "cloud_web_app",
             "projects": len(db.list_projects()),
@@ -560,6 +562,210 @@ def api_run_render(pid: int):
             return jsonify({"error": str(exc)}), 500
 
     enqueue_render(pid, offline_mode=offline, quality=quality)
+    return jsonify({"project": db.get_project(pid)}), 202
+
+
+# ---------------------------------------------------------------------------
+# 3-Part Quality-First Studio Endpoints (Part 1 Audio -> Part 2 Visuals -> Part 3 Master)
+# ---------------------------------------------------------------------------
+
+def _project_work_dir(p: Dict[str, Any], cfg: AppConfig) -> tuple[Path, Path]:
+    out_dir = Path(p["out_dir"]) if p.get("out_dir") else (cfg.outputs_dir / f"proj_{p['id']}_{p['slug']}_{p['format_key']}")
+    work = out_dir / "_work"
+    work.mkdir(parents=True, exist_ok=True)
+    return out_dir, work
+
+
+@app.route("/api/brand-bible", methods=["GET"])
+def api_brand_bible():
+    return jsonify({"brand_bible": BRAND_BIBLE})
+
+
+@app.route("/api/projects/<int:pid>/part1/audio", methods=["POST"])
+def api_part1_audio(pid: int):
+    """Part 1: Generate / preview scene-by-scene voiceover audio BEFORE visuals or video rendering."""
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if not p.get("storyboard_json"):
+        p = _run_plan_stages(pid)
+
+    data = request.get_json(force=True, silent=True) or {}
+    force = bool(data.get("force", False))
+    voice_mode = data.get("voice_mode") or p.get("voice_mode") or ("cloned" if is_local_clone_available() else "fast")
+    out_dir, work = _project_work_dir(p, cfg)
+    audio_dir = work / "audio"
+    if force and audio_dir.exists():
+        import shutil
+        shutil.rmtree(audio_dir, ignore_errors=True)
+
+    sb = p["storyboard_json"]
+    scenes = sb.get("scenes") or []
+    try:
+        audio_items = generate_voiceovers(scenes, audio_dir, p["language"], cfg, offline_mode=False, voice_mode=voice_mode)
+    except Exception as exc:
+        return jsonify({"error": f"Audio generation failed: {exc}"}), 500
+
+    items_meta = []
+    for idx, (sc, (wav_p, dur)) in enumerate(zip(scenes, audio_items), start=1):
+        sc["actual_duration_sec"] = round(dur, 2)
+        items_meta.append({
+            "scene_id": idx,
+            "title": sc.get("chapter_title", f"Scene {idx}"),
+            "narration": sc.get("narration", ""),
+            "duration_sec": round(dur, 2),
+            "audio_url": f"/media/{pid}/scene-audio/{idx}",
+        })
+
+    db.update_project(
+        pid,
+        out_dir=str(out_dir),
+        storyboard_json=sb,
+        voice_mode=voice_mode,
+        progress=f"Part 1 Ready: {len(items_meta)} scene voiceovers generated — listen & lock before Part 2",
+    )
+    return jsonify({"project": db.get_project(pid), "audio_scenes": items_meta, "voice_mode": voice_mode})
+
+
+@app.route("/api/projects/<int:pid>/part1/audio/<int:scene_idx>/upload", methods=["POST"])
+def api_part1_upload_audio(pid: int, scene_idx: int):
+    """Upload a real human voiceover clip for a specific scene (normalized to scene_XX.wav)."""
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "No audio file uploaded"}), 400
+
+    out_dir, work = _project_work_dir(p, cfg)
+    audio_dir = work / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    raw_up = audio_dir / f"scene_{scene_idx:02d}_upload{Path(f.filename).suffix or '.mp3'}"
+    norm_wav = audio_dir / f"scene_{scene_idx:02d}.wav"
+    f.save(str(raw_up))
+
+    import subprocess
+    ffmpeg = find_ffmpeg()
+    proc = subprocess.run(
+        [ffmpeg, "-y", "-i", str(raw_up), "-af", "apad=pad_dur=0.45", "-ar", "44100", "-ac", "2", str(norm_wav)],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore",
+    )
+    if proc.returncode != 0:
+        return jsonify({"error": "Could not decode uploaded audio file"}), 400
+    db.update_project(pid, out_dir=str(out_dir))
+    return jsonify({"ok": True, "scene_id": scene_idx, "audio_url": f"/media/{pid}/scene-audio/{scene_idx}"})
+
+
+@app.route("/media/<int:pid>/scene-audio/<int:scene_idx>")
+def media_scene_audio(pid: int, scene_idx: int):
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        abort(404)
+    _, work = _project_work_dir(p, cfg)
+    wav = work / "audio" / f"scene_{scene_idx:02d}.wav"
+    return send_file(str(wav), conditional=True) if wav.exists() else abort(404)
+
+
+@app.route("/api/projects/<int:pid>/part2/visuals", methods=["POST"])
+def api_part2_visuals(pid: int):
+    """Part 2: Prepare & preview strictly topic-matched scene visuals BEFORE final video assembly."""
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if not p.get("storyboard_json"):
+        p = _run_plan_stages(pid)
+
+    data = request.get_json(force=True, silent=True) or {}
+    force = bool(data.get("force", False))
+    out_dir, work = _project_work_dir(p, cfg)
+    img_dir = work / "images"
+    if force and img_dir.exists():
+        import shutil
+        shutil.rmtree(img_dir, ignore_errors=True)
+
+    sb = p["storyboard_json"]
+    scenes = sb.get("scenes") or []
+    topic_hint = f"{p.get('topic', '')} {p.get('item_focus', '')} {p.get('origin_context', '')}"
+    try:
+        paths = generate_visuals(scenes, img_dir, p["format_key"], cfg, offline_mode=False, topic_hint=topic_hint)
+    except Exception as exc:
+        return jsonify({"error": f"Visual preparation failed: {exc}"}), 500
+
+    vis_meta = []
+    for idx, (sc, vp) in enumerate(zip(scenes, paths), start=1):
+        vis_meta.append({
+            "scene_id": idx,
+            "title": sc.get("chapter_title", f"Scene {idx}"),
+            "stock_query": sc.get("stock_query", ""),
+            "is_video": vp.suffix.lower() in (".mp4", ".mov", ".webm"),
+            "visual_url": f"/media/{pid}/scene-visual/{idx}",
+        })
+
+    db.update_project(
+        pid,
+        out_dir=str(out_dir),
+        progress=f"Part 2 Ready: {len(vis_meta)} scene visuals prepared — inspect/replace any scene, then run Part 3",
+    )
+    return jsonify({"project": db.get_project(pid), "visual_scenes": vis_meta})
+
+
+@app.route("/api/projects/<int:pid>/part2/visual/<int:scene_idx>/upload", methods=["POST"])
+def api_part2_upload_visual(pid: int, scene_idx: int):
+    """Upload a custom topic-accurate image or video clip for a specific scene."""
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "No visual file uploaded"}), 400
+
+    out_dir, work = _project_work_dir(p, cfg)
+    img_dir = work / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    ext = Path(f.filename).suffix.lower()
+    out_png = img_dir / f"scene_{scene_idx:02d}.png"
+    out_mp4 = img_dir / f"scene_{scene_idx:02d}.mp4"
+    out_png.unlink(missing_ok=True)
+    out_mp4.unlink(missing_ok=True)
+
+    if ext in (".mp4", ".mov", ".webm"):
+        f.save(str(out_mp4))
+        is_vid = True
+    else:
+        from PIL import Image
+        im = Image.open(f.stream).convert("RGB")
+        im.save(out_png, quality=94)
+        is_vid = False
+
+    db.update_project(pid, out_dir=str(out_dir))
+    return jsonify({"ok": True, "scene_id": scene_idx, "is_video": is_vid, "visual_url": f"/media/{pid}/scene-visual/{scene_idx}"})
+
+
+@app.route("/media/<int:pid>/scene-visual/<int:scene_idx>")
+def media_scene_visual(pid: int, scene_idx: int):
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        abort(404)
+    _, work = _project_work_dir(p, cfg)
+    for ext in (".png", ".mp4"):
+        fp = work / "images" / f"scene_{scene_idx:02d}{ext}"
+        if fp.exists():
+            return send_file(str(fp), conditional=True)
+    abort(404)
+
+
+@app.route("/api/projects/<int:pid>/part3/assemble", methods=["POST"])
+def api_part3_assemble(pid: int):
+    """Part 3: Assemble final master video using locked Part 1 Audio + Part 2 Visuals."""
+    payload = request.get_json(force=True, silent=True) or {}
+    quality = payload.get("quality") if payload.get("quality") in ("preview", "hd1080") else "preview"
+    enqueue_render(pid, offline_mode=False, quality=quality)
     return jsonify({"project": db.get_project(pid)}), 202
 
 

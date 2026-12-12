@@ -164,6 +164,14 @@ def generate_voiceovers(
         raw_wav = audio_dir / f"scene_{idx:02d}_raw.wav"
         norm_wav = audio_dir / f"scene_{idx:02d}.wav"
 
+        # Reuse locked/custom Part 1 audio if already prepared on disk
+        if norm_wav.exists() and norm_wav.stat().st_size > 2000:
+            dur = max(3.5, probe_audio_duration(norm_wav, ffmpeg_exe))
+            results.append((norm_wav, dur))
+            if progress_cb:
+                progress_cb(idx, len(scenes))
+            continue
+
         src: Path | None = None
         if voice_mode == "cloned":
             if clone_wav.exists() and clone_wav.stat().st_size > 1000:
@@ -373,7 +381,7 @@ def _fetch_pexels_video(query: str, out_path: Path, res: Tuple[int, int], api_ke
 
 
 def _pick_library_media(topic_hint: str, count: int) -> List[Path]:
-    """Select distinct real high-res visuals from assets/media_library matched to the video topic."""
+    """Select ONLY strictly topic-relevant visuals from assets/media_library (NEVER mix Yantra/Moti into Rudraksha!)."""
     lib_dir = ASSETS_DIR / "media_library"
     if not lib_dir.exists():
         return []
@@ -385,50 +393,47 @@ def _pick_library_media(topic_hint: str, count: int) -> List[Path]:
         return []
 
     hint = (topic_hint or "").lower()
-    yantra_pref = [
-        "scene_03_yantra_intro.png",
-        "shree_meru_yantra_poster.png",
-        "scene_01_genesis.png",
-        "scene_02_sage.png",
-        "scene_05_yantra_transition.png",
-        "05_spiritual_outro.jpg",
-    ]
-    pearl_pref = [
-        "01_cancer_cosmic.jpg",
-        "02_natural_pearl.jpg",
-        "03_rudraksha_pearl.jpg",
-        "04_pearl_ring.jpg",
-        "05_spiritual_outro.jpg",
-        "scene_02_sage.png",
-    ]
-    rudraksha_pref = [
-        "03_rudraksha_pearl.jpg",
-        "scene_01_genesis.png",
-        "scene_02_sage.png",
-        "05_spiritual_outro.jpg",
-        "scene_05_yantra_transition.png",
-        "scene_03_yantra_intro.png",
-    ]
+    is_yantra = any(k in hint for k in ("yantra", "यंत्र", "shree yantra", "shri yantra", "श्रीयंत्र", "meru", "मेरु", "vidya", "विद्या"))
+    is_pearl = any(k in hint for k in ("moti", "मोती", "pearl", "kark", "कर्क", "cancer", "moon", "चंद्र"))
+    is_rudraksha = any(k in hint for k in ("rudraksha", "रुद्राक्ष", "mukhi", "मुखी"))
 
-    if any(k in hint for k in ("yantra", "यंत्र", "shree", "श्री", "meru", "मेरु", "vidya", "विद्या")):
-        preferred = yantra_pref
-    elif any(k in hint for k in ("moti", "मोती", "pearl", "kark", "कर्क", "cancer", "moon", "चंद्र", "ratna", "रत्न")):
-        preferred = pearl_pref
+    # Strict exclusion keywords so off-topic items NEVER leak into a video!
+    excluded_tokens: List[str] = []
+    if is_rudraksha and not is_yantra:
+        excluded_tokens.extend(["yantra", "meru"])
+    if is_rudraksha and not is_pearl:
+        excluded_tokens.extend(["pearl", "moti", "cancer"])
+    if is_yantra and not is_pearl:
+        excluded_tokens.extend(["pearl", "moti", "cancer", "rudraksha"])
+    if is_pearl and not is_yantra:
+        excluded_tokens.extend(["yantra", "meru"])
+
+    safe_files = [
+        p for p in all_files
+        if not any(tok in p.name.lower() for tok in excluded_tokens)
+    ]
+    if not safe_files:
+        return []
+
+    if is_yantra:
+        preferred = ["scene_03_yantra_intro.png", "shree_meru_yantra_poster.png", "scene_05_yantra_transition.png", "scene_01_genesis.png", "scene_02_sage.png", "05_spiritual_outro.jpg"]
+    elif is_pearl:
+        preferred = ["02_natural_pearl.jpg", "04_pearl_ring.jpg", "01_cancer_cosmic.jpg", "05_spiritual_outro.jpg", "scene_02_sage.png"]
     else:
-        preferred = rudraksha_pref
+        # Rudraksha / general divine: strictly neutral divine scenes only (NO yantra, NO pearl!)
+        preferred = ["scene_01_genesis.png", "scene_02_sage.png", "05_spiritual_outro.jpg"]
 
-    by_name = {p.name.lower(): p for p in all_files}
+    by_name = {p.name.lower(): p for p in safe_files}
     ordered: List[Path] = []
     for name in preferred:
         p = by_name.get(name.lower())
         if p and p not in ordered:
             ordered.append(p)
-    for p in all_files:
+    for p in safe_files:
         if p not in ordered:
             ordered.append(p)
 
-    # Rotate deterministically if topic has more scenes than library files
-    return [ordered[i % len(ordered)] for i in range(count)]
+    return [ordered[i % len(ordered)] for i in range(count)] if ordered else []
 
 
 def _prepare_real_image(src_path: Path, out_path: Path, res: Tuple[int, int]) -> bool:
@@ -485,6 +490,18 @@ def generate_visuals(
         out_png = images_dir / f"scene_{idx:02d}.png"
         out_mp4 = images_dir / f"scene_{idx:02d}.mp4"
         query = scene.get("stock_query") or scene.get("visual_prompt") or topic_hint or "sacred temple golden light"
+
+        # 0) Reuse locked / custom-uploaded Part 2 scene visual if already present
+        if out_png.exists() and out_png.stat().st_size > 5_000:
+            paths.append(out_png)
+            if progress_cb:
+                progress_cb(idx, len(scenes))
+            continue
+        if out_mp4.exists() and out_mp4.stat().st_size > 20_000:
+            paths.append(out_mp4)
+            if progress_cb:
+                progress_cb(idx, len(scenes))
+            continue
 
         # 1) Moving HD stock video clip via Pexels API if configured
         if not offline_mode and cfg.pexels_api_key:
