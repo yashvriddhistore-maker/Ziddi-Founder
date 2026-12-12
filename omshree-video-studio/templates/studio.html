@@ -533,8 +533,14 @@
             <div class="kaizen-msgs" id="kaizenMsgs">
               <div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Bol kar ya likh kar bataiye, kya karna hai?</div>
             </div>
+            <div id="shreeAttachPreview" style="display:none;align-items:center;gap:8px;margin-bottom:6px;padding:6px 10px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;font-size:12px;color:#065F46">
+              <span id="shreeAttachName" style="font-weight:600"></span>
+              <button type="button" onclick="clearShreeFile()" style="border:none;background:none;color:#BE123C;font-weight:800;cursor:pointer;margin-left:auto">×</button>
+            </div>
             <textarea id="kaizenInput" style="min-height:52px;margin-top:0" placeholder="SHREE se baat karein..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
+            <input type="file" id="shreeFileInput" accept="image/*,video/*" style="display:none" onchange="onShreeFilePicked(this)" />
             <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button class="btn" type="button" onclick="document.getElementById('shreeFileInput').click()" title="Attach Image or Video">📎 Image / Video</button>
               <button class="btn" id="btnShreeMic" onclick="toggleShreeMic()" style="background:#ECFDF5;border-color:#10B981;color:#065F46;font-weight:700">🎙️ Speak</button>
               <button class="btn btn-primary" id="btnKaizenSend" onclick="sendKaizenChat(false)">Send</button>
               <button class="btn btn-emerald" id="btnKaizenRebuild" onclick="rebuildFromKaizen()">🔄 Rebuild</button>
@@ -968,7 +974,7 @@ async function loadKaizen(pid) {
         box.innerHTML = `<div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Bol kar ya likh kar bataiye, kya karna hai?</div>`;
       } else {
         box.innerHTML = msgs.map(m =>
-          `<div class="k-msg ${m.role === 'user' ? 'k-user' : 'k-coach'}" style="white-space:pre-wrap">${esc(m.message)}</div>`
+          `<div class="k-msg ${m.role === 'user' ? 'k-user' : 'k-coach'}" style="white-space:pre-wrap">${renderChatBody(m.message)}</div>`
         ).join("");
       }
       box.scrollTop = box.scrollHeight;
@@ -984,28 +990,69 @@ async function loadKaizen(pid) {
   } catch (_) {}
 }
 
+function renderChatBody(raw) {
+  const txt = String(raw || "");
+  const m = txt.match(/^\[\[MEDIA:([^|\]]+)\|(image|video)\]\]\n?/);
+  if (!m) return esc(txt);
+  const url = m[1], kind = m[2], rest = txt.slice(m[0].length).trim();
+  const mediaHtml = kind === "video"
+    ? `<video controls playsinline style="max-width:220px;max-height:140px;border-radius:8px;display:block;margin-bottom:6px" src="${url}"></video>`
+    : `<img style="max-width:220px;max-height:140px;border-radius:8px;display:block;margin-bottom:6px;object-fit:cover" src="${url}" alt="attachment" />`;
+  return mediaHtml + (rest ? esc(rest) : "");
+}
+
+function onShreeFilePicked(el) {
+  const f = el.files && el.files[0];
+  const bar = document.getElementById("shreeAttachPreview");
+  const nameEl = document.getElementById("shreeAttachName");
+  if (f && bar && nameEl) {
+    nameEl.textContent = `📎 ${f.name}`;
+    bar.style.display = "flex";
+  }
+}
+
+function clearShreeFile() {
+  const inp = document.getElementById("shreeFileInput");
+  const bar = document.getElementById("shreeAttachPreview");
+  if (inp) inp.value = "";
+  if (bar) bar.style.display = "none";
+}
+
 async function sendKaizenChat(autoRebuild = false) {
   if (!state.selectedId) return;
   const input = document.getElementById("kaizenInput");
+  const fileInp = document.getElementById("shreeFileInput");
+  const file = fileInp && fileInp.files && fileInp.files[0];
   const message = (input ? input.value : "").trim();
-  if (!message) {
+  if (!message && !file) {
     input?.focus();
-    return toast("✏️ Pehle Kaizen AI Agent ko apna message likhein!");
+    return toast("✏️ Kuch bolein, likhein, ya image/video attach karein!");
   }
-  const save_rule = document.getElementById("chkKaizenLearn") ? document.getElementById("chkKaizenLearn").checked : true;
+  const save_rule = true;
   const voice_mode = document.getElementById("inVoiceMode") ? document.getElementById("inVoiceMode").value : undefined;
   const btn = document.getElementById("btnKaizenSend");
   const rbtn = document.getElementById("btnKaizenRebuild");
-  if (btn) { btn.disabled = true; btn.textContent = "🤖 Thinking..."; }
+  if (btn) { btn.disabled = true; btn.textContent = "..."; }
   try {
-    const r = await fetch(`/api/projects/${state.selectedId}/kaizen/chat`, {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ message, save_rule, voice_mode, auto_rebuild: autoRebuild }),
-    });
+    let r;
+    if (file) {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("message", message);
+      fd.append("save_rule", "true");
+      fd.append("auto_rebuild", autoRebuild ? "true" : "false");
+      r = await fetch(`/api/projects/${state.selectedId}/kaizen/chat`, { method: "POST", body: fd });
+    } else {
+      r = await fetch(`/api/projects/${state.selectedId}/kaizen/chat`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ message, save_rule, voice_mode, auto_rebuild: autoRebuild }),
+      });
+    }
     const d = await r.json();
-    if (!r.ok) return toast(d.error || "Kaizen Agent failed");
+    if (!r.ok) return toast(d.error || "SHREE chat failed");
     input.value = "";
+    clearShreeFile();
     if (d.rebuilding) {
       toast(`🔄 Video rebuild start ho gaya!`);
     } else if ((d.scenes_updated || []).length) {

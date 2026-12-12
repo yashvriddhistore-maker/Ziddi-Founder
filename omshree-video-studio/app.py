@@ -1094,25 +1094,96 @@ def api_get_project_kaizen(pid: int):
     )
 
 
+@app.route("/media/<int:pid>/chat-upload/<path:fname>")
+def media_chat_upload(pid: int, fname: str):
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        abort(404)
+    _, work = _project_work_dir(p, cfg)
+    safe_name = Path(fname).name
+    fp = work / "chat_uploads" / safe_name
+    return send_file(str(fp), conditional=True) if fp.exists() else abort(404)
+
+
 @app.route("/api/projects/<int:pid>/kaizen/chat", methods=["POST"])
 def api_kaizen_chat(pid: int):
-    """OM SHREE Kaizen AI Studio Agent: conversational Gemini agent that edits scripts/visuals & learns permanent Kaizen rules."""
+    """SHREE AI Studio Agent: supports text, voice, AND image/video attachments."""
     p = db.get_project(pid)
     if not p:
         return jsonify({"error": "Project not found"}), 404
-    data = request.get_json(force=True, silent=True) or {}
-    msg = (data.get("message") or "").strip()
-    if not msg:
-        return jsonify({"error": "Please type a message for the Kaizen AI Agent."}), 400
 
-    save_rule = bool(data.get("save_rule", True))
-    auto_rebuild = bool(data.get("auto_rebuild", False))
-    sync_mode = bool(data.get("sync", False))
-    offline_mode = bool(data.get("offline", False))
+    uploaded_file = None
+    if request.content_type and "multipart/form-data" in request.content_type:
+        msg = (request.form.get("message") or "").strip()
+        save_rule = (request.form.get("save_rule", "true").lower() != "false")
+        auto_rebuild = (request.form.get("auto_rebuild", "false").lower() == "true")
+        sync_mode = (request.form.get("sync", "false").lower() == "true")
+        offline_mode = (request.form.get("offline", "false").lower() == "true")
+        uploaded_file = request.files.get("file")
+    else:
+        data = request.get_json(force=True, silent=True) or {}
+        msg = (data.get("message") or "").strip()
+        save_rule = bool(data.get("save_rule", True))
+        auto_rebuild = bool(data.get("auto_rebuild", False))
+        sync_mode = bool(data.get("sync", False))
+        offline_mode = bool(data.get("offline", False))
+
+    if not msg and not (uploaded_file and uploaded_file.filename):
+        return jsonify({"error": "Kuch bolein, likhein, ya image/video attach karein."}), 400
 
     cfg = _cfg()
     if not p.get("storyboard_json"):
         p = _run_plan_stages(pid)
+
+    # Handle optional image/video attachment in SHREE chat
+    attachment_note = ""
+    media_marker = ""
+    if uploaded_file and uploaded_file.filename:
+        import re as _re
+        out_dir, work = _project_work_dir(p, cfg)
+        up_dir = work / "chat_uploads"
+        up_dir.mkdir(parents=True, exist_ok=True)
+        orig_ext = Path(uploaded_file.filename).suffix.lower() or ".png"
+        is_vid = orig_ext in (".mp4", ".mov", ".webm", ".mkv")
+        safe_stem = _re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(uploaded_file.filename).stem)[:40] or "media"
+        saved_name = f"{int(time.time())}_{safe_stem}{orig_ext}"
+        saved_path = up_dir / saved_name
+        uploaded_file.save(str(saved_path))
+        db.update_project(pid, out_dir=str(out_dir))
+
+        media_url = f"/media/{pid}/chat-upload/{saved_name}"
+        media_kind = "video" if is_vid else "image"
+        media_marker = f"[[MEDIA:{media_url}|{media_kind}]]"
+
+        low_m = msg.lower()
+        # 1) If user mentioned a specific scene number (e.g. "scene 2"), apply directly to Part 2 visual!
+        m_scene = _re.search(r"(?:scene|सीन)\s*#?\s*(\d+)", low_m)
+        if m_scene:
+            s_idx = int(m_scene.group(1))
+            img_dir = work / "images"
+            img_dir.mkdir(parents=True, exist_ok=True)
+            (img_dir / f"scene_{s_idx:02d}.png").unlink(missing_ok=True)
+            (img_dir / f"scene_{s_idx:02d}.mp4").unlink(missing_ok=True)
+            if is_vid:
+                import shutil
+                shutil.copy2(saved_path, img_dir / f"scene_{s_idx:02d}.mp4")
+            else:
+                from PIL import Image
+                Image.open(saved_path).convert("RGB").save(img_dir / f"scene_{s_idx:02d}.png", quality=94)
+            attachment_note = f"Scene #{s_idx} mein ye {media_kind} lock kar diya hai."
+        # 2) If user mentioned narrator / character sheet, save to assets/narrator/character_sheet/
+        elif any(k in low_m for k in ("character", "narrator", "rahul", "sheet", "कैरेक्टर", "नरेटर", "चेहरा")):
+            cs_dir = ASSETS_DIR / "narrator" / "character_sheet"
+            cs_dir.mkdir(parents=True, exist_ok=True)
+            import shutil
+            shutil.copy2(saved_path, cs_dir / saved_name)
+            attachment_note = f"Narrator Character Sheet library mein save kar liya hai ({saved_name})."
+        else:
+            attachment_note = f"{media_kind.title()} receive ho gaya ({uploaded_file.filename}). Batayein kis scene mein lagana hai (jaise 'Scene 2 mein lagao') ya Character Sheet mein save karu?"
+
+        if not msg:
+            msg = f"Shared {media_kind}: {uploaded_file.filename}"
 
     chat_history = db.list_kaizen_chats(pid)
     active_rules = db.list_kaizen_rules(active_only=True)
@@ -1127,7 +1198,8 @@ def api_kaizen_chat(pid: int):
     )
 
     cats = agent_out["categories"]
-    db.add_kaizen_chat(pid, "user", msg, category=", ".join(cats))
+    stored_user_msg = f"{media_marker}\n{msg}".strip() if media_marker else msg
+    db.add_kaizen_chat(pid, "user", stored_user_msg, category=", ".join(cats))
 
     # Apply structured scene edits (cleanly, never dumping raw chat into narration)
     sb = dict(p["storyboard_json"] or {})
@@ -1205,7 +1277,9 @@ def api_kaizen_chat(pid: int):
         db.update_project(pid, **upd_fields)
 
     # Build clean conversational reply (keep rules silent unless user asks!)
-    coach_reply = agent_out["reply"]
+    coach_reply = attachment_note if attachment_note and agent_out.get("powered_by") == "fallback" else (
+        f"{attachment_note}\n{agent_out['reply']}".strip() if attachment_note else agent_out["reply"]
+    )
     badges: List[str] = []
     if touched_scenes:
         badges.append(f"✏️ Scenes updated: {', '.join('#' + str(s) for s in touched_scenes)}")
