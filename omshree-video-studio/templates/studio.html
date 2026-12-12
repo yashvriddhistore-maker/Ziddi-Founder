@@ -529,9 +529,9 @@
             <div class="kaizen-head">
               <div>
                 <b style="color:#065F46;font-size:14.5px">✨ SHREE</b>
-                <span style="font-size:11.5px;color:#475569;margin-left:6px">Aapka AI Creative Agent · Script/Visuals live edit karein aur permanent rules sikhayein</span>
+                <span style="font-size:11.5px;color:#475569;margin-left:6px">Aapka AI Creative Agent · Bol kar ya likh kar baat karein</span>
               </div>
-              <span class="status-tag st-ok" id="kaizenRuleCount">0 Rules Learned</span>
+              <span class="status-tag st-ok" id="kaizenRuleCount" style="display:none;cursor:pointer" onclick="toggleKaizenRules()" title="Click to view/hide learned rules">0 Rules</span>
             </div>
             <div class="kaizen-msgs" id="kaizenMsgs">
               <div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Mujhse bilkul Gemini ki tarah baat karein — script, voice modulation, narrator look, ya visuals par koi bhi feedback dein. Main script/storyboard live update karunga aur aapke Brand Rules hamesha yaad rakhunga!</div>
@@ -542,18 +542,29 @@
               <span class="k-chip" onclick="fillKaizen('Voice modulation aur pauses ke liye sentences ko natural rhythm me likho, flat tempo mat rakho')">🎙️ Voice Modulation</span>
               <span class="k-chip" onclick="fillKaizen('Motion bahut slight aur slow calming rakho, divine warm colors ke saath')">🎬 Calm Divine Frame</span>
             </div>
-            <textarea id="kaizenInput" style="min-height:56px;margin-top:0" placeholder="SHREE se baat karein... (Enter dabakar bhejein, Shift+Enter nayi line ke liye)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
+            <textarea id="kaizenInput" style="min-height:56px;margin-top:0" placeholder="SHREE se bol kar (🎙️) ya type karke baat karein... (Enter dabakar bhejein)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
-              <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:#065F46;cursor:pointer">
-                <input type="checkbox" id="chkKaizenLearn" checked style="width:auto" />
-                <span>🧠 SHREE is rule ko aage ke sabhi videos ke liye yaad rakhe</span>
-              </label>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:#065F46;cursor:pointer">
+                  <input type="checkbox" id="chkKaizenLearn" checked style="width:auto" />
+                  <span>🧠 Kaizen Learn</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;color:#065F46;cursor:pointer" title="SHREE ka jawaab aawaz me sunein">
+                  <input type="checkbox" id="chkShreeSpeak" style="width:auto" />
+                  <span>🔊 SHREE Voice Reply</span>
+                </label>
+                <select id="shreeMicLang" style="width:auto;padding:4px 8px;font-size:11.5px;border-radius:8px;border:1px solid #A7F3D0;background:#FFF">
+                  <option value="hi-IN" selected>🇮🇳 Hindi / Hinglish</option>
+                  <option value="en-IN">🇮🇳 English (India)</option>
+                </select>
+              </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn" id="btnShreeMic" onclick="toggleShreeMic()" style="background:#ECFDF5;border-color:#10B981;color:#065F46;font-weight:700">🎙️ Speak to SHREE</button>
                 <button class="btn btn-primary" id="btnKaizenSend" onclick="sendKaizenChat(false)">💬 Ask SHREE</button>
                 <button class="btn btn-emerald" id="btnKaizenRebuild" onclick="rebuildFromKaizen()">🔄 Rebuild Video</button>
               </div>
             </div>
-            <div class="k-rules" id="kaizenRulesList"></div>
+            <div class="k-rules" id="kaizenRulesList" style="display:none"></div>
           </div>
         </section>
       </div>
@@ -1021,20 +1032,133 @@ async function sendKaizenChat(autoRebuild = false) {
     if (!r.ok) return toast(d.error || "Kaizen Agent failed");
     input.value = "";
     if (d.rebuilding) {
-      toast(`🔄 Kaizen Rev #${d.revision} applied — video rebuild started!`);
-    } else if ((d.scenes_updated || []).length || (d.saved_rule_ids || []).length) {
-      toast(`🤖 Agent updated ${(d.scenes_updated || []).length} scene(s) & learned ${(d.saved_rule_ids || []).length} rule(s). Ready to Rebuild!`);
+      toast(`🔄 Video rebuild start ho gaya!`);
+    } else if ((d.scenes_updated || []).length) {
+      toast(`✨ SHREE ne ${(d.scenes_updated || []).length} scene(s) update kar diye.`);
     } else {
-      toast("🤖 Kaizen Agent replied!");
+      toast("✨ SHREE ne jawaab diya!");
     }
     if (rbtn) {
       rbtn.classList.toggle("btn-action-pulse", Boolean(d.suggest_rebuild));
+    }
+    if (document.getElementById("chkShreeSpeak")?.checked && d.reply) {
+      speakShreeReply(d.reply);
     }
     await loadAll(false);
     await loadKaizen(state.selectedId);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = "💬 Ask SHREE"; }
   }
+}
+
+// Voice Chat with SHREE (Web Speech API — Free, Instant Hindi/Hinglish Mic + Optional Voice Reply)
+let _shreeRec = null;
+let _shreeListening = false;
+let _shreeFinalBuf = "";
+
+function toggleShreeMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    return toast("⚠️ Voice mic ke liye Chrome ya Edge browser use karein.");
+  }
+  const btn = document.getElementById("btnShreeMic");
+  const input = document.getElementById("kaizenInput");
+
+  if (_shreeListening && _shreeRec) {
+    _shreeListening = false;
+    try { _shreeRec.stop(); } catch (_) {}
+    if (btn) {
+      btn.textContent = "🎙️ Speak to SHREE";
+      btn.style.background = "#ECFDF5";
+      btn.style.borderColor = "#10B981";
+      btn.style.color = "#065F46";
+    }
+    if (input && input.value.trim()) {
+      sendKaizenChat(false);
+    }
+    return;
+  }
+
+  _shreeFinalBuf = (input && input.value.trim()) ? (input.value.trim() + " ") : "";
+  const rec = new SR();
+  rec.lang = document.getElementById("shreeMicLang")?.value || "hi-IN";
+  rec.continuous = true;
+  rec.interimResults = true;
+
+  rec.onstart = () => {
+    _shreeListening = true;
+    if (btn) {
+      btn.textContent = "🔴 Stop & Send";
+      btn.style.background = "#FEE2E2";
+      btn.style.borderColor = "#EF4444";
+      btn.style.color = "#991B1B";
+    }
+    toast("🎙️ Bolna shuru karein — SHREE sun raha hai! Khatam hone par 'Stop & Send' dabaiye.");
+  };
+
+  rec.onresult = (ev) => {
+    let interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const t = ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) {
+        _shreeFinalBuf += t + " ";
+      } else {
+        interim += t;
+      }
+    }
+    if (input) {
+      input.value = (_shreeFinalBuf + interim).trim();
+    }
+  };
+
+  rec.onerror = (ev) => {
+    _shreeListening = false;
+    if (btn) {
+      btn.textContent = "🎙️ Speak to SHREE";
+      btn.style.background = "#ECFDF5";
+      btn.style.borderColor = "#10B981";
+      btn.style.color = "#065F46";
+    }
+    if (ev.error === "not-allowed") {
+      toast("🎤 Browser me Microphone permission Allow karein!");
+    } else if (ev.error !== "aborted") {
+      toast("Mic error: " + ev.error);
+    }
+  };
+
+  rec.onend = () => {
+    if (_shreeListening) {
+      _shreeListening = false;
+      if (btn) {
+        btn.textContent = "🎙️ Speak to SHREE";
+        btn.style.background = "#ECFDF5";
+        btn.style.borderColor = "#10B981";
+        btn.style.color = "#065F46";
+      }
+    }
+  };
+
+  _shreeRec = rec;
+  try {
+    rec.start();
+  } catch (e) {
+    toast("Mic start nahi ho saka: " + e.message);
+  }
+}
+
+function speakShreeReply(text) {
+  if (!("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const clean = String(text).replace(/[✨🤖🧠✏️🔄🎙️🖼️📜🎬⚡•]/g, "").slice(0, 500);
+    const u = new SpeechSynthesisUtterance(clean);
+    u.lang = document.getElementById("shreeMicLang")?.value || "hi-IN";
+    u.rate = 1.02;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const match = voices.find(v => v.lang && v.lang.toLowerCase().startsWith(u.lang.slice(0, 2).toLowerCase()));
+    if (match) u.voice = match;
+    window.speechSynthesis.speak(u);
+  } catch (_) {}
 }
 
 async function runPart1Audio(force = false) {

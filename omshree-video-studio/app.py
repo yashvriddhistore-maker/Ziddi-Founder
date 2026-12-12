@@ -1204,13 +1204,11 @@ def api_kaizen_chat(pid: int):
             upd_fields["progress"] = f"Kaizen Rev #{rev_num} applied — queuing fresh preview render..."
         db.update_project(pid, **upd_fields)
 
-    # Build clean conversational reply with concise action summary
+    # Build clean conversational reply (keep rules silent unless user asks!)
     coach_reply = agent_out["reply"]
     badges: List[str] = []
     if touched_scenes:
         badges.append(f"✏️ Scenes updated: {', '.join('#' + str(s) for s in touched_scenes)}")
-    if saved_rule_ids:
-        badges.append(f"🧠 {len(saved_rule_ids)} Kaizen rule(s) saved for future videos")
     if should_rebuild:
         badges.append(f"🔄 Rev #{rev_num} rebuild queued")
     if badges:
