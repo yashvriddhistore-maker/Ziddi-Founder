@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw
 
@@ -203,6 +203,7 @@ def assemble_video_and_thumbnail(
     out_dir: Path,
     cfg: AppConfig,
     quality: str = "preview",
+    progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
     """Assemble video in fast 'preview' (480p concept review) or final 'hd1080' (1080p master) quality."""
     ffmpeg = find_ffmpeg()
@@ -252,12 +253,19 @@ def assemble_video_and_thumbnail(
     scenes = storyboard["scenes"]
     durations = [d for _, d in audio_items]
 
-    # 1. Render per-scene VFX clips (pan/tilt/push-in + AI avatar medallion on narrator scenes)
+    # 1. Render per-scene clips (real moving stock video + gently floating topic/narrator animated emblems)
     clips: List[Path] = []
     host_badge = None
     if cfg.narrator.portrait_path.exists():
-        badge_sz = 92 if quality == "preview" else (175 if h > w else 200)
+        badge_sz = 92 if low_ram else (132 if quality == "preview" else (175 if h > w else 200))
         host_badge = _circular_badge(cfg.narrator.portrait_path, work / f"_narrator_host_{badge_sz}.png", size=badge_sz)
+
+    # Prepare topic-matched floating animated medallions (e.g. Shree Yantra / Rudraksha / Pearl) for stock video overlays
+    from engine.media_engine import _pick_library_media
+
+    topic_hint = f"{storyboard.get('title', '')} {storyboard.get('topic', '')}"
+    emblem_sources = _pick_library_media(topic_hint, len(scenes))
+    emblem_sz = 160 if low_ram else (220 if quality == "preview" else 300)
 
     for idx, (scene, img_p, (aud_p, dur)) in enumerate(zip(scenes, image_paths, audio_items), start=1):
         cam = (scene.get("vfx_spec") or {}).get("camera_movement", "gentle_push_in_zoom")
@@ -265,7 +273,10 @@ def assemble_video_and_thumbnail(
         is_video_asset = img_p.suffix.lower() in (".mp4", ".mov", ".webm")
 
         if is_video_asset:
-            vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},eq=contrast=1.06:saturation=1.10,vignette=PI/6,format=yuv420p"
+            vf = (
+                f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},"
+                f"eq=contrast=1.06:saturation=1.10:brightness=-0.04,vignette=PI/5,format=yuv420p"
+            )
             tune = []
             src_args = ["-stream_loop", "-1", "-i", str(img_p)]
         elif not use_vfx:
@@ -278,9 +289,45 @@ def assemble_video_and_thumbnail(
             src_args = ["-loop", "1", "-framerate", str(fps), "-i", str(img_p)]
         clip_p = clips_dir / f"clip_{idx:02d}.mp4"
 
-        if scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
-            pad_x = 20 if quality == "preview" else 44
-            pad_y = (145 if h > w else 68) if quality == "preview" else (350 if h > w else 155)
+        # Floating topic emblem on stock video scenes (subtle gentle float animation!)
+        float_emblem = None
+        if is_video_asset and use_vfx and (idx - 1) < len(emblem_sources):
+            esrc = emblem_sources[idx - 1]
+            if esrc.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                float_emblem = _circular_badge(esrc, work / f"_emblem_{idx:02d}_{emblem_sz}.png", size=emblem_sz)
+
+        if is_video_asset and float_emblem and scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
+            pad_x = 24 if quality == "preview" else 44
+            pad_y = (195 if h > w else 85) if quality == "preview" else (350 if h > w else 155)
+            em_y = int(h * 0.24) if h > w else int(h * 0.16)
+            _run_ff(
+                [
+                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p), "-i", str(float_emblem), "-i", str(host_badge),
+                    "-filter_complex",
+                    f"[0:v]{vf}[bg];"
+                    f"[bg][2:v]overlay=x='(W-w)/2+10*sin(2*PI*t/6.0)':y='{em_y}+14*cos(2*PI*t/4.4)'[mid];"
+                    f"[mid][3:v]overlay=x='{pad_x}':y='H-h-{pad_y}+5*sin(2*PI*t/5.0)'[outv]",
+                    "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
+                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
+                ]
+            )
+        elif is_video_asset and float_emblem:
+            em_y = int(h * 0.24) if h > w else int(h * 0.16)
+            _run_ff(
+                [
+                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p), "-i", str(float_emblem),
+                    "-filter_complex",
+                    f"[0:v]{vf}[bg];"
+                    f"[bg][2:v]overlay=x='(W-w)/2+12*sin(2*PI*t/6.0)':y='{em_y}+14*cos(2*PI*t/4.4)'[outv]",
+                    "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
+                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
+                ]
+            )
+        elif scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
+            pad_x = 24 if quality == "preview" else 44
+            pad_y = (195 if h > w else 85) if quality == "preview" else (350 if h > w else 155)
             _run_ff(
                 [
                     ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p), "-i", str(host_badge),
@@ -300,8 +347,14 @@ def assemble_video_and_thumbnail(
                 ]
             )
         clips.append(clip_p)
+        if progress_cb:
+            # Scene rendering covers 0.0 -> 0.65 of Stage 6
+            frac_s6 = 0.65 * (idx / max(1, len(scenes)))
+            progress_cb(frac_s6, f"Stage 6 · Rendered scene {idx}/{len(scenes)}")
 
     # 2. Concat clips (fast zero-RAM-spike concat demuxer in preview/low-RAM, smooth xfade in 1080p full-RAM)
+    if progress_cb:
+        progress_cb(0.68, "Stage 6 · Stitching scenes together...")
     body_raw = work / f"body_raw_{quality}.mp4"
     if len(clips) == 1:
         _run_ff([ffmpeg, "-y", "-i", str(clips[0]), "-c", "copy", str(body_raw)])
@@ -369,15 +422,21 @@ def assemble_video_and_thumbnail(
 
     f_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0[aout]")
 
+    if progress_cb:
+        progress_cb(0.75, "Stage 6 · Burning subtitles, logo & auto-ducked audio...")
+
     _run_ff(
         [
-            ffmpeg, "-y", *inputs, "-filter_complex", ";".join(f_parts),
+            ffmpeg, "-y", *threads, *inputs, "-filter_complex", ";".join(f_parts),
             "-map", f"[{v_cur}]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final_video),
+            "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", a_br, "-movflags", "+faststart", str(final_video),
         ],
         cwd=work,
     )
+
+    if progress_cb:
+        progress_cb(0.95, "Stage 6 · Creating narrator thumbnail...")
 
     # 5. Narrator-featured OM SHREE Thumbnail (Dark Slate + Saffron + Antique Gold)
     thumb_path = _generate_omshree_thumbnail(image_paths[0], storyboard, out_dir / "thumbnail.png", work, format_key, cfg, ffmpeg)
@@ -402,6 +461,11 @@ def _generate_omshree_thumbnail(
     is_vert = format_key == "short"
     tw, th = (1080, 1920) if is_vert else (1280, 720)
     font = subtitle_font_name()
+
+    if hero_img.suffix.lower() in (".mp4", ".mov", ".webm"):
+        frame_p = work_dir / "_thumb_hero_frame.png"
+        _run_ff([ffmpeg, "-y", "-ss", "1.0", "-i", str(hero_img), "-frames:v", "1", str(frame_p)])
+        hero_img = frame_p
 
     src = Image.open(hero_img).convert("RGB")
     iw, ih = src.size

@@ -26,7 +26,8 @@ from engine.aida_planner import (
     generate_storyboard,
     slugify,
 )
-from engine.audio_vfx_assembler import assemble_video_and_thumbnail
+from engine.audio_vfx_assembler import _is_low_ram_cloud, assemble_video_and_thumbnail
+from engine.kaizen_agent import apply_scene_updates_to_storyboard, run_kaizen_agent_turn
 from engine.local_voice_clone import is_local_clone_available
 from engine.media_engine import generate_visuals, generate_voiceovers
 from engine.poster import post_approved_project, posting_readiness
@@ -111,10 +112,25 @@ def _ensure_worker() -> None:
         _worker_started = True
 
 
+# Observed actual render times on this host: (format_key, quality) -> seconds
+_observed_render_sec: Dict[tuple[str, str], float] = {}
+
+
 def _est_total_sec(format_key: str, quality: str = "preview") -> int:
+    """Return a conservative initial estimate (with +15% safety buffer) based on real host speed."""
+    key = (format_key, quality)
+    if key in _observed_render_sec:
+        return max(15, int(round(_observed_render_sec[key] * 1.15)))
+    low_ram = _is_low_ram_cloud()
+    if low_ram:
+        # Render 0.5 vCPU / 512MB conservative baselines (never under-promise)
+        if quality == "preview":
+            return 300 if format_key == "short" else 600
+        return 900 if format_key == "short" else 1500
+    # Local PC multi-core baselines (conservative)
     if quality == "preview":
-        return 22 if format_key == "short" else 45
-    return 65 if format_key == "short" else 140
+        return 45 if format_key == "short" else 90
+    return 110 if format_key == "short" else 240
 
 
 def enqueue_render(pid: int, offline_mode: bool = False, quality: str = "preview") -> None:
@@ -177,8 +193,9 @@ def _run_plan_stages(project_id: int) -> Dict[str, Any]:
     if not p:
         raise ValueError("Project not found")
 
-    outline, overflow = generate_outline(p, cfg)
-    script = generate_script(p, outline, cfg)
+    active_rules = db.list_kaizen_rules(active_only=True)
+    outline, overflow = generate_outline(p, cfg, kaizen_rules=active_rules)
+    script = generate_script(p, outline, cfg, kaizen_rules=active_rules)
     storyboard = generate_storyboard(p, outline, script, cfg)
     storyboard, forced_voice, applied_ids = _apply_kaizen_rules_to_project(project_id, storyboard, cfg)
     meta = build_metadata_text(storyboard, cfg)
@@ -212,17 +229,44 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
         p = _run_plan_stages(project_id)
 
     was_approved = p.get("approval_decision") == "OK"
+    fmt_key = p.get("format_key", "detailed")
     q_label = "480p Fast Preview" if quality == "preview" else "1080p HD Final Master"
-    total_est = _est_total_sec(p.get("format_key", "detailed"), quality=quality)
+    baseline_est = float(_est_total_sec(fmt_key, quality=quality))
     start_ts = str(int(time.time()))
+    start_mono = time.monotonic()
+    s6_start_mono: float | None = None
+
+    def _report_progress(pct: int, msg: str, stage: str | None = None, s6_frac: float | None = None) -> None:
+        elapsed = max(1.0, time.monotonic() - start_mono)
+        if s6_frac is not None and s6_start_mono is not None and s6_frac >= 0.12:
+            # True FFmpeg-measured speed (since FFmpeg is ~85-95% of total render time)
+            s6_elapsed = max(1.0, time.monotonic() - s6_start_mono)
+            s6_projected_total = s6_elapsed / min(0.96, s6_frac)
+            s6_remaining = max(15.0, (s6_projected_total - s6_elapsed) * 1.20)
+            if s6_frac < 0.35:
+                remaining = max(s6_remaining, (baseline_est - elapsed) * 1.15)
+            else:
+                remaining = s6_remaining
+        else:
+            # Before FFmpeg scenes are timed, never drop below conservative baseline
+            remaining = max(30.0, (baseline_est - elapsed) * 1.15)
+        upd: Dict[str, Any] = dict(
+            progress=f"[{q_label}] {msg}",
+            progress_pct=int(pct),
+            eta_seconds=int(round(remaining)),
+        )
+        if stage:
+            upd["current_stage"] = stage
+        db.update_project(project_id, **upd)
+
     db.update_project(
         project_id,
         current_stage="voiceover_and_visuals",
         status="Processing",
         render_quality=quality,
         progress=f"[{q_label}] Stage 5A · Preparing locked narrator voiceover...",
-        progress_pct=15,
-        eta_seconds=int(total_est * 0.85),
+        progress_pct=4,
+        eta_seconds=int(round(baseline_est)),
         render_started_at=start_ts,
         error="",
     )
@@ -236,23 +280,24 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
 
         voice_mode = p.get("voice_mode") or "fast"
         v_label = "Cloned Voice (Rahul Vats)" if voice_mode == "cloned" else "Fast Neural Voice"
-        db.update_project(
-            project_id,
-            progress=f"[{q_label}] Stage 5A · Generating {v_label}...",
-            progress_pct=18,
-        )
+        _report_progress(5, f"Stage 5A · Generating {v_label} (0/{len(scenes)} scenes)...")
+
+        def _on_vo(done: int, total: int) -> None:
+            pct = 5 + int(5 * (done / max(1, total)))
+            _report_progress(pct, f"Stage 5A · Voiceover {done}/{total} scenes ready")
+
         audio_items = generate_voiceovers(
-            scenes, work / "audio", p["language"], cfg, offline_mode=offline_mode, voice_mode=voice_mode
+            scenes, work / "audio", p["language"], cfg, offline_mode=offline_mode, voice_mode=voice_mode, progress_cb=_on_vo
         )
-        db.update_project(
-            project_id,
-            progress=f"[{q_label}] Stage 5B · Matching {len(scenes)} real topic visuals...",
-            progress_pct=42,
-            eta_seconds=int(total_est * 0.58),
-        )
+        _report_progress(10, f"Stage 5B · Matching {len(scenes)} topic visuals...")
+
+        def _on_vis(done: int, total: int) -> None:
+            pct = 10 + int(5 * (done / max(1, total)))
+            _report_progress(pct, f"Stage 5B · Prepared visual {done}/{total}")
+
         topic_hint = f"{p.get('topic', '')} {p.get('item_focus', '')} {p.get('origin_context', '')}"
         image_paths = generate_visuals(
-            scenes, work / "images", p["format_key"], cfg, offline_mode=offline_mode, topic_hint=topic_hint
+            scenes, work / "images", p["format_key"], cfg, offline_mode=offline_mode, topic_hint=topic_hint, progress_cb=_on_vis
         )
 
         for sc, (_, dur) in zip(scenes, audio_items):
@@ -266,17 +311,18 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
             "total_vo_sec": round(sum(d for _, d in audio_items), 2),
             "quality": quality,
         }
-        db.update_project(
-            project_id,
-            storyboard_json=sb,
-            media_manifest_json=manifest,
-            current_stage="assembled_video_preview",
-            progress=f"[{q_label}] Stage 6 · Assembling VFX, auto-ducked SFX & narrator thumbnail...",
-            progress_pct=62,
-            eta_seconds=int(total_est * 0.38),
-        )
+        db.update_project(project_id, storyboard_json=sb, media_manifest_json=manifest)
+        s6_start_mono = time.monotonic()
+        _report_progress(15, "Stage 6 · Starting FFmpeg scene rendering...", stage="assembled_video_preview", s6_frac=0.0)
 
-        assembled = assemble_video_and_thumbnail(sb, image_paths, audio_items, p["format_key"], out_dir, cfg, quality=quality)
+        def _on_asm(frac_s6: float, msg: str) -> None:
+            f_clamped = max(0.0, min(1.0, frac_s6))
+            pct = 15 + int(79 * f_clamped)
+            _report_progress(pct, msg, s6_frac=f_clamped)
+
+        assembled = assemble_video_and_thumbnail(
+            sb, image_paths, audio_items, p["format_key"], out_dir, cfg, quality=quality, progress_cb=_on_asm
+        )
         meta_text = build_metadata_text(sb, cfg, chapter_timestamps=assembled["chapters"])
         (out_dir / "youtube_metadata.txt").write_text(meta_text, encoding="utf-8")
         (out_dir / "storyboard.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -287,11 +333,14 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
             video_path=str(assembled["video_path"]),
             thumb_path=str(assembled["thumb_path"]),
             metadata_text=meta_text,
-            current_stage="automated_proofreading",
-            progress=f"[{q_label}] Stage 7 · Running automated proofreading checks...",
-            progress_pct=92,
-            eta_seconds=4,
         )
+        _report_progress(94, "Stage 7 · Running automated proofreading checks...", stage="automated_proofreading")
+
+        # Calibrate host speed memory from actual measured wall-clock time
+        actual_total = max(5.0, time.monotonic() - start_mono)
+        key = (fmt_key, quality)
+        prev_obs = _observed_render_sec.get(key)
+        _observed_render_sec[key] = actual_total if prev_obs is None else (0.4 * prev_obs + 0.6 * actual_total)
 
         updated = db.get_project(project_id)
         report = run_proofread(updated, cfg)  # type: ignore[arg-type]
@@ -355,6 +404,7 @@ def api_health():
     return jsonify(
         {
             "ok": True,
+            "build": "kaizen-v2-real-eta",
             "brand": cfg.brand_name,
             "system_type": "cloud_web_app",
             "projects": len(db.list_projects()),
@@ -363,12 +413,28 @@ def api_health():
     )
 
 
+def _enrich_live_timing(p: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach live elapsed_seconds so UI never shows stale/misleading timing."""
+    if p.get("status") == "Processing" and p.get("render_started_at"):
+        try:
+            started = int(p["render_started_at"])
+            p["elapsed_seconds"] = max(0, int(time.time()) - started)
+        except Exception:
+            p["elapsed_seconds"] = 0
+    else:
+        p["elapsed_seconds"] = 0
+    return p
+
+
 @app.route("/api/projects", methods=["GET"])
 def api_list_projects():
     cfg = _cfg()
-    projs = db.list_projects()
+    projs = [_enrich_live_timing(p) for p in db.list_projects()]
     active = [p for p in projs if p.get("status") in ("Queued", "Processing")]
-    batch_eta = sum(int(p.get("eta_seconds") or _est_total_sec(p.get("format_key", "detailed"))) for p in active)
+    batch_eta = sum(
+        int(p.get("eta_seconds") or _est_total_sec(p.get("format_key", "detailed"), p.get("render_quality") or "preview"))
+        for p in active
+    )
     return jsonify(
         {
             "projects": projs,
@@ -416,7 +482,7 @@ def api_get_project(pid: int):
     p = db.get_project(pid)
     if not p:
         return jsonify({"error": "Project not found"}), 404
-    return jsonify({"project": p})
+    return jsonify({"project": _enrich_live_timing(p)})
 
 
 @app.route("/api/projects/<int:pid>", methods=["DELETE"])
@@ -824,102 +890,129 @@ def api_get_project_kaizen(pid: int):
 
 @app.route("/api/projects/<int:pid>/kaizen/chat", methods=["POST"])
 def api_kaizen_chat(pid: int):
-    """Kaizen Learning Chatbot: learn permanently from user feedback, apply to current video, and rebuild."""
+    """OM SHREE Kaizen AI Studio Agent: conversational Gemini agent that edits scripts/visuals & learns permanent Kaizen rules."""
     p = db.get_project(pid)
     if not p:
         return jsonify({"error": "Project not found"}), 404
     data = request.get_json(force=True, silent=True) or {}
     msg = (data.get("message") or "").strip()
     if not msg:
-        return jsonify({"error": "Please type your feedback for the Kaizen Coach."}), 400
+        return jsonify({"error": "Please type a message for the Kaizen AI Agent."}), 400
 
     save_rule = bool(data.get("save_rule", True))
-    auto_rebuild = bool(data.get("auto_rebuild", True))
+    auto_rebuild = bool(data.get("auto_rebuild", False))
     sync_mode = bool(data.get("sync", False))
     offline_mode = bool(data.get("offline", False))
-
-    cats = _classify_kaizen_categories(msg)
-    primary_cat = cats[0]
-    db.add_kaizen_chat(pid, "user", msg, category=", ".join(cats))
 
     cfg = _cfg()
     if not p.get("storyboard_json"):
         p = _run_plan_stages(pid)
 
+    chat_history = db.list_kaizen_chats(pid)
+    active_rules = db.list_kaizen_rules(active_only=True)
+
+    agent_out = run_kaizen_agent_turn(
+        project=p,
+        user_message=msg,
+        chat_history=chat_history,
+        active_rules=active_rules,
+        cfg=cfg,
+        allow_save_rule=save_rule,
+    )
+
+    cats = agent_out["categories"]
+    db.add_kaizen_chat(pid, "user", msg, category=", ".join(cats))
+
+    # Apply structured scene edits (cleanly, never dumping raw chat into narration)
     sb = dict(p["storyboard_json"] or {})
-    sb = _apply_feedback_to_storyboard(sb, msg, cfg)
+    sb, touched_scenes = apply_scene_updates_to_storyboard(sb, agent_out.get("scene_updates") or [])
 
-    # Apply VFX camera movement variety when VFX/static/motion mentioned
-    actions_taken: List[str] = []
-    if "VFX" in cats:
-        vfx_cycle = ("gentle_push_in_zoom", "slow_pan", "tilt", "gentle_pull_out_zoom")
-        for i, sc in enumerate(sb.get("scenes") or []):
-            sc.setdefault("vfx_spec", {})["camera_movement"] = vfx_cycle[i % len(vfx_cycle)]
-        actions_taken.append("720p 24fps Smooth Ken Burns VFX (Zoom/Pan/Tilt + Crossfade + Warm Grade) ON kiya")
+    # Sync script_json if any scene narration was rewritten
+    script_json = p.get("script_json")
+    if touched_scenes and isinstance(script_json, dict) and isinstance(script_json.get("sections"), list):
+        by_idx = {int(sc.get("id", i + 1)): sc for i, sc in enumerate(sb.get("scenes") or [])}
+        for i, sec in enumerate(script_json["sections"], start=1):
+            if i in by_idx and by_idx[i].get("narration"):
+                sec["narration"] = by_idx[i]["narration"]
 
-    # Apply Voice engine preference
-    voice_mode = data.get("voice_mode") or p.get("voice_mode") or ("cloned" if is_local_clone_available() else "fast")
-    low = msg.lower()
-    if "Voice" in cats:
-        if any(k in low for k in ("fast", "neural", "madhur")):
-            voice_mode = "fast"
-            actions_taken.append("Voice ko Fast Neural Voice par set kiya")
-        elif is_local_clone_available():
-            voice_mode = "cloned"
-            actions_taken.append("Aapki Cloned Voice (XTTS-v2 — Rahul Vats) activate ki")
+    # Apply voice mode change if agent requested it
+    voice_mode = p.get("voice_mode") or ("cloned" if is_local_clone_available() else "fast")
+    if agent_out.get("voice_mode") == "fast":
+        voice_mode = "fast"
+    elif agent_out.get("voice_mode") == "cloned" and is_local_clone_available():
+        voice_mode = "cloned"
 
-    if "Story / Script" in cats:
-        actions_taken.append("Story / Script & narration me aapka feedback apply kiya")
-    if "Visuals" in cats:
-        actions_taken.append("Topic-matched real visuals & visual prompts update kiye")
-    if not actions_taken:
-        actions_taken.append("Storyboard aur render settings me aapka input apply kiya")
-
-    saved_rule_id = None
+    # Save distilled reusable Kaizen rules (deduplicated)
+    existing_low = {(r.get("rule_text") or "").strip().lower() for r in active_rules}
+    saved_rule_ids: List[int] = []
     if save_rule:
-        saved_rule_id = db.add_kaizen_rule(primary_cat, msg, source_project_id=pid)
+        for nr in agent_out.get("new_kaizen_rules") or []:
+            rtxt = (nr.get("rule_text") or "").strip()
+            rcat = (nr.get("category") or cats[0] or "General").strip()
+            if rtxt and rtxt.lower() not in existing_low:
+                rid = db.add_kaizen_rule(rcat, rtxt, source_project_id=pid)
+                saved_rule_ids.append(rid)
+                existing_low.add(rtxt.lower())
 
-    # Clear cached audio, images, and clips so fresh voice + VFX always rebuild cleanly
-    out_dir_str = p.get("out_dir") or ""
-    if out_dir_str:
-        import shutil
-        work_dir = Path(out_dir_str) / "_work"
-        for sub in ("audio", "images", "clips_preview", "clips_hd1080"):
-            sub_p = work_dir / sub
-            if sub_p.exists():
-                shutil.rmtree(sub_p, ignore_errors=True)
+    should_rebuild = auto_rebuild or bool(agent_out.get("should_rebuild"))
+    changed_anything = bool(touched_scenes) or (voice_mode != p.get("voice_mode"))
 
-    rev_num = int(p.get("revision_count") or 0) + 1
-    rev_log = list(p.get("revision_log_json") or [])
-    rev_log.append({"rev": rev_num, "at": db.now(), "feedback": msg, "categories": cats, "voice_mode": voice_mode})
-
-    db.update_project(
-        pid,
-        storyboard_json=sb,
-        voice_mode=voice_mode,
-        revision_count=rev_num,
-        revision_log_json=rev_log,
-        reviewer_note=f"Kaizen Rev #{rev_num} [{', '.join(cats)}]: {msg}",
-        approval_decision="",
-        status="Draft",
-        current_stage="storyboard",
-        progress=f"Kaizen Rev #{rev_num} applied — rebuilding with updated VFX/Voice/Script...",
-        error="",
-    )
-
-    coach_reply = (
-        f"Samajh gaya! [{', '.join(cats)}] feedback note kar liya.\n"
-        f"• Is video (#{pid}) me: " + "; ".join(actions_taken) + ".\n"
-        + (
-            f"• 🧠 Kaizen Memory me Rule #{saved_rule_id} permanently save ho gaya — ab aage banne wale har naye video me ye rule automatically apply hoga!\n"
-            if saved_rule_id
-            else ""
+    rev_num = int(p.get("revision_count") or 0)
+    if changed_anything or should_rebuild:
+        rev_num += 1
+        rev_log = list(p.get("revision_log_json") or [])
+        rev_log.append(
+            {
+                "rev": rev_num,
+                "at": db.now(),
+                "feedback": msg,
+                "categories": cats,
+                "scenes_updated": touched_scenes,
+                "voice_mode": voice_mode,
+            }
         )
-        + (f"• 🔄 Revision #{rev_num} rebuild start kar diya hai!" if auto_rebuild else "• Changes save ho gaye hain.")
-    )
+        # Clear cached audio/images/clips only when media needs regeneration
+        out_dir_str = p.get("out_dir") or ""
+        if out_dir_str and (changed_anything or should_rebuild):
+            import shutil
+            work_dir = Path(out_dir_str) / "_work"
+            for sub in ("audio", "images", "clips_preview", "clips_hd1080"):
+                sub_p = work_dir / sub
+                if sub_p.exists():
+                    shutil.rmtree(sub_p, ignore_errors=True)
+
+        upd_fields: Dict[str, Any] = dict(
+            storyboard_json=sb,
+            voice_mode=voice_mode,
+            revision_count=rev_num,
+            revision_log_json=rev_log,
+            reviewer_note=f"Kaizen Rev #{rev_num} [{', '.join(cats)}]: {msg[:140]}",
+            error="",
+        )
+        if script_json is not None:
+            upd_fields["script_json"] = script_json
+        if should_rebuild:
+            upd_fields["approval_decision"] = ""
+            upd_fields["status"] = "Draft"
+            upd_fields["current_stage"] = "storyboard"
+            upd_fields["progress"] = f"Kaizen Rev #{rev_num} applied — queuing fresh preview render..."
+        db.update_project(pid, **upd_fields)
+
+    # Build clean conversational reply with concise action summary
+    coach_reply = agent_out["reply"]
+    badges: List[str] = []
+    if touched_scenes:
+        badges.append(f"✏️ Scenes updated: {', '.join('#' + str(s) for s in touched_scenes)}")
+    if saved_rule_ids:
+        badges.append(f"🧠 {len(saved_rule_ids)} Kaizen rule(s) saved for future videos")
+    if should_rebuild:
+        badges.append(f"🔄 Rev #{rev_num} rebuild queued")
+    if badges:
+        coach_reply = f"{coach_reply}\n\n" + " · ".join(badges)
+
     db.add_kaizen_chat(pid, "coach", coach_reply, category=", ".join(cats))
 
-    if auto_rebuild:
+    if should_rebuild:
         if sync_mode:
             proj = _run_render_and_proofread(pid, offline_mode=offline_mode, quality="preview")
             return jsonify(
@@ -927,6 +1020,11 @@ def api_kaizen_chat(pid: int):
                     "project": proj,
                     "revision": rev_num,
                     "reply": coach_reply,
+                    "powered_by": agent_out["powered_by"],
+                    "scenes_updated": touched_scenes,
+                    "saved_rule_ids": saved_rule_ids,
+                    "rebuilding": True,
+                    "suggest_rebuild": False,
                     "chats": db.list_kaizen_chats(pid),
                     "rules": db.list_kaizen_rules(active_only=True),
                 }
@@ -938,10 +1036,15 @@ def api_kaizen_chat(pid: int):
             "project": db.get_project(pid),
             "revision": rev_num,
             "reply": coach_reply,
+            "powered_by": agent_out["powered_by"],
+            "scenes_updated": touched_scenes,
+            "saved_rule_ids": saved_rule_ids,
+            "rebuilding": should_rebuild,
+            "suggest_rebuild": bool(agent_out.get("suggest_rebuild")) and not should_rebuild,
             "chats": db.list_kaizen_chats(pid),
             "rules": db.list_kaizen_rules(active_only=True),
         }
-    ), 202
+    ), (202 if should_rebuild else 200)
 
 
 @app.route("/api/projects/<int:pid>/approve", methods=["POST"])

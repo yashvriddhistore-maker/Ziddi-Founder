@@ -29,7 +29,86 @@ def is_local_clone_available() -> bool:
         return False
 
 
-def _split_sentences(text: str, max_chars: int = 135) -> List[str]:
+_HI_PHONETIC_MAP = [
+    (r"\(sample test\)", ""),
+    (r"\bsample test\b", ""),
+    (r"\bom\s*shree\b", "ओम श्री"),
+    (r"\bmaha\s*meru\b", "महा मेरु"),
+    (r"\bshree\s*yantra\b", "श्री यंत्र"),
+    (r"\bshri\s*yantra\b", "श्री यंत्र"),
+    (r"\bshree\s*vidya\b", "श्री विद्या"),
+    (r"\bshri\s*vidya\b", "श्री विद्या"),
+    (r"\bsacred\s*geometry\b", "पवित्र ज्यामिति"),
+    (r"\bshuddh\s*tamba\b", "शुद्ध तांबा"),
+    (r"\bsudh\s*tambae?\b", "शुद्ध तांबे"),
+    (r"\bnepali\s*rudraksha\b", "नेपाली रुद्राक्ष"),
+    (r"\bauthentic\b", "प्रामाणिक"),
+    (r"\brudraksha\b", "रुद्राक्ष"),
+    (r"\byantra\b", "यंत्र"),
+    (r"\bshree\b", "श्री"),
+    (r"\bshri\b", "श्री"),
+    (r"\bmaha\b", "महा"),
+    (r"\bmeru\b", "मेरु"),
+    (r"\bvedic\b", "वैदिक"),
+    (r"\bparampara\b", "परंपरा"),
+    (r"\bshastra\b", "शास्त्र"),
+    (r"\bgranth\b", "ग्रंथ"),
+    (r"\bvidya\b", "विद्या"),
+    (r"\bsadhna\b", "साधना"),
+    (r"\bsahna\b", "साधना"),
+    (r"\btamba\b", "तांबा"),
+    (r"\bpanchdhatu\b", "पंचधातु"),
+    (r"\bmoti\b", "मोती"),
+    (r"\bpearl\b", "मोती"),
+    (r"\bnepal\b", "नेपाल"),
+    (r"\bindonesia\b", "इंडोनेशिया"),
+    (r"\bshiv\s*puran\b", "शिव पुराण"),
+    (r"\bmukhi\b", "मुखी"),
+    (r"\bmahatva\b", "महत्व"),
+    (r"\bka\b", "का"),
+    (r"\bki\b", "की"),
+    (r"\bke\b", "के"),
+    (r"\baur\b", "और"),
+    (r"\bse\b", "से"),
+    (r"\bme\b", "में"),
+    (r"\bpar\b", "पर"),
+    (r"\bbna\b", "बना"),
+    (r"\bbana\b", "बना"),
+    (r"\bshuddh\b", "शुद्ध"),
+    (r"\bguide\b", "मार्गदर्शन"),
+    (r"\bvideo\b", "वीडियो"),
+    (r"\blink\b", "लिंक"),
+    (r"\bdescription\b", "विवरण"),
+    (r"\bchannel\b", "चैनल"),
+    (r"\bsubscribe\b", "सब्सक्राइब"),
+]
+
+_HI_DIGITS = {
+    "1": "एक", "2": "दो", "3": "तीन", "4": "चार", "5": "पांच",
+    "6": "छह", "7": "सात", "8": "आठ", "9": "नौ", "10": "दस",
+    "11": "ग्यारह", "12": "बारह", "14": "चौदह", "21": "इक्कीस", "108": "एक सौ आठ",
+}
+
+
+def _normalize_hindi_for_xtts(text: str) -> str:
+    """Convert mixed Romanized/English terms, symbols, and digits to clean Devanagari for accurate XTTS-v2 Hindi pronunciation."""
+    t = text
+    for pat, repl in _HI_PHONETIC_MAP:
+        t = re.sub(pat, repl, t, flags=re.IGNORECASE)
+    # Replace standalone small numbers with spoken Hindi words
+    t = re.sub(r"\b(" + "|".join(_HI_DIGITS.keys()) + r")\b", lambda m: _HI_DIGITS[m.group(1)], t)
+    # Clean punctuation that causes XTTS-v2 stutters
+    t = t.replace("—", ", ").replace("–", ", ").replace(":", ", ").replace(";", ", ")
+    t = t.replace("(", " ").replace(")", " ").replace("/", " या ").replace("•", ", ")
+    t = re.sub(r"[A-Za-z]+", "", t)  # Drop leftover stray Latin tokens that break Hindi phonemizer
+    t = re.sub(r"\s*,\s*,+", ", ", t)
+    t = re.sub(r"\s+", " ", t).strip(" ,।")
+    if t and not t.endswith(("।", ".", "?", "!")):
+        t += "।"
+    return t
+
+
+def _split_sentences(text: str, max_chars: int = 120) -> List[str]:
     cleaned = re.sub(r"\s+", " ", text).strip()
     if not cleaned:
         return []
@@ -98,13 +177,19 @@ def synthesize_cloned_speech(
     ref = speaker_wav or get_reference_wav()
     tts = _get_model()
     lang_code = "hi" if language.startswith("hi") else "en"
-    chunks = _split_sentences(text, max_chars=135)
+    clean_text = _normalize_hindi_for_xtts(text) if lang_code == "hi" else text
+    chunks = _split_sentences(clean_text, max_chars=120)
 
     sr = 24000
-    pause = np.zeros(int(sr * 0.22), dtype=np.float32)
+    pause = np.zeros(int(sr * 0.25), dtype=np.float32)
     segments = []
     for idx, chunk in enumerate(chunks):
-        wav = tts.tts(text=chunk, speaker_wav=str(ref), language=lang_code, speed=speed)
+        wav = tts.tts(
+            text=chunk,
+            speaker_wav=str(ref),
+            language=lang_code,
+            speed=speed,
+        )
         segments.append(np.asarray(wav, dtype=np.float32))
         if idx < len(chunks) - 1:
             segments.append(pause)

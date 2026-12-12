@@ -30,11 +30,24 @@ def _call_gemini_json(system: str, user: str, api_key: str) -> Dict[str, Any]:
     return json.loads(_strip_fences(resp.text))
 
 
+def _format_kaizen_block(kaizen_rules: List[Dict[str, Any]] | None) -> str:
+    if not kaizen_rules:
+        return ""
+    lines = [f"- [{r.get('category', 'General')}] {r.get('rule_text', '').strip()}" for r in kaizen_rules if r.get("rule_text")]
+    if not lines:
+        return ""
+    return "\n\nMANDATORY KAIZEN RULES LEARNED FROM STUDIO OWNER (follow strictly):\n" + "\n".join(lines[:20])
+
+
 # ---------------------------------------------------------------------------
 # Stage 2: Slim Summary & Chapter Outline (max 4 talking points + overflow)
 # ---------------------------------------------------------------------------
 
-def generate_outline(project: Dict[str, Any], cfg: AppConfig) -> Tuple[Dict[str, Any], List[str]]:
+def generate_outline(
+    project: Dict[str, Any],
+    cfg: AppConfig,
+    kaizen_rules: List[Dict[str, Any]] | None = None,
+) -> Tuple[Dict[str, Any], List[str]]:
     fmt = VIDEO_FORMATS.get(project.get("format_key", "detailed"), VIDEO_FORMATS["detailed"])
     max_pts = fmt["max_talking_points"]
     topic = project["topic"]
@@ -66,6 +79,7 @@ Return ONLY JSON:
         user_prompt = (
             f"Topic: {topic}\nItem: {item}\nOrigin/Regional focus: {origin}\n"
             f"Granth Ref: {granth}\nFormat: {fmt['label']}\nLanguage: {'Hindi Devanagari' if is_hi else 'English'}"
+            f"{_format_kaizen_block(kaizen_rules)}"
         )
         try:
             data = _call_gemini_json(sys_prompt, user_prompt, cfg.gemini_api_key)
@@ -159,13 +173,56 @@ Return ONLY JSON:
 # Stage 3: Calm Slow-Tempo AIDA Script
 # ---------------------------------------------------------------------------
 
-def generate_script(project: Dict[str, Any], outline: Dict[str, Any], cfg: AppConfig) -> Dict[str, Any]:
+def generate_script(
+    project: Dict[str, Any],
+    outline: Dict[str, Any],
+    cfg: AppConfig,
+    kaizen_rules: List[Dict[str, Any]] | None = None,
+) -> Dict[str, Any]:
     is_short = project.get("format_key") == "short"
     is_hi = (project.get("language") or "hi").startswith("hi")
     item = project.get("item_focus") or "प्राकृतिक रुद्राक्ष व रत्न"
     origin = project.get("origin_context") or "नेपाल व इंडोनेशिया की प्रामाणिक उत्पत्ति"
     granth = project.get("granth_ref") or "सनातन ऋषि परंपरा"
     landing_url = (project.get("cta_url") or "").strip() or cfg.public_base_url or "https://your-landing-page.com"
+
+    # Use Gemini 2.5 Flash when API key is configured so Kaizen rules directly shape every new script
+    if cfg.gemini_api_key:
+        target_scenes = 4 if is_short else 7
+        sys_prompt = f"""You are the lead Hindi/English scriptwriter for {cfg.brand_name} (Narrator: {cfg.narrator.hindi_name} / {cfg.narrator.name}).
+Write a natural, warm, respectful, engaging AIDA video script — NOT robotic textbook prose.
+Return ONLY valid JSON:
+{{
+  "sections": [
+    {{
+      "aida": "Attention | Interest | Desire | Action",
+      "chapter": 1,
+      "title": "Short clean chapter/beat title",
+      "narration": "Natural spoken {'Hindi Devanagari' if is_hi else 'English'} narration (calm, conversational, clear pauses, 2-3 sentences)"
+    }}
+  ]
+}}
+Create exactly {target_scenes} sections following Attention -> Interest -> Desire -> Action. End with a calm CTA to the {cfg.brand_name} landing page."""
+        user_prompt = (
+            f"Topic: {project['topic']}\nItem: {item}\nOrigin: {origin}\nGranth Ref: {granth}\n"
+            f"Format: {'Short 45-60s' if is_short else 'Detailed 135-180s'}\n"
+            f"Language: {'Hindi Devanagari' if is_hi else 'English'}\n"
+            f"Outline: {json.dumps(outline, ensure_ascii=False)}"
+            f"{_format_kaizen_block(kaizen_rules)}"
+        )
+        try:
+            data = _call_gemini_json(sys_prompt, user_prompt, cfg.gemini_api_key)
+            gem_sections = data.get("sections") or []
+            if isinstance(gem_sections, list) and len(gem_sections) >= 3:
+                return {
+                    "brand": cfg.brand_name,
+                    "narrator": cfg.narrator.to_dict(),
+                    "landing_url": landing_url,
+                    "tempo_note": "Slow, calm, respectful pacing with natural pauses between thoughts.",
+                    "sections": gem_sections,
+                }
+        except Exception as exc:
+            print(f"[Script] Gemini failed ({exc}); using structured OM SHREE script template.")
 
     if is_hi:
         if is_short:

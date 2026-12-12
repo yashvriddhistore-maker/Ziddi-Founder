@@ -12,7 +12,7 @@ import subprocess
 import wave
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -147,6 +147,7 @@ def generate_voiceovers(
     cfg: AppConfig,
     offline_mode: bool = False,
     voice_mode: str = "fast",
+    progress_cb: Optional[Callable[[int, int], None]] = None,
 ) -> List[Tuple[Path, float]]:
     """Generate slow-tempo locked narrator audio (supports local XTTS-v2 cloned voice or fast neural TTS)."""
     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -226,6 +227,8 @@ def generate_voiceovers(
         )
         dur = max(3.5, probe_audio_duration(norm_wav, ffmpeg_exe))
         results.append((norm_wav, dur))
+        if progress_cb:
+            progress_cb(idx, len(scenes))
 
     return results
 
@@ -453,39 +456,71 @@ def generate_visuals(
     cfg: AppConfig,
     offline_mode: bool = False,
     topic_hint: str = "",
+    progress_cb: Optional[Callable[[int, int], None]] = None,
 ) -> List[Path]:
     images_dir.mkdir(parents=True, exist_ok=True)
     res = VIDEO_FORMATS[format_key]["resolution"]
     paths: List[Path] = []
     library_picks = _pick_library_media(topic_hint, len(scenes))
 
+    # Fetch / reuse real moving HD stock video clips (.mp4) as primary visual layer
+    # Skip Mixkit scraping if Pexels API key is configured (avoids redundant slow downloads)
+    stock_clips: List[Path] = []
+    try:
+        from engine.stock_video_fetcher import STOCK_VIDEOS_DIR, ensure_stock_video_pack
+
+        if not offline_mode and not cfg.pexels_api_key:
+            stock_clips = ensure_stock_video_pack(topic_hint, count=len(scenes))
+        else:
+            for sv_dir in (STOCK_VIDEOS_DIR, ASSETS_DIR / "stock_videos"):
+                if sv_dir.exists():
+                    found = sorted([p for p in sv_dir.glob("*.mp4") if p.stat().st_size > 80_000])
+                    if found:
+                        stock_clips = [found[i % len(found)] for i in range(len(scenes))]
+                        break
+    except Exception:
+        stock_clips = []
+
     for idx, scene in enumerate(scenes, start=1):
         out_png = images_dir / f"scene_{idx:02d}.png"
         out_mp4 = images_dir / f"scene_{idx:02d}.mp4"
         query = scene.get("stock_query") or scene.get("visual_prompt") or topic_hint or "sacred temple golden light"
 
-        # 1) Moving HD stock video clip if Pexels API key is configured
+        # 1) Moving HD stock video clip via Pexels API if configured
         if not offline_mode and cfg.pexels_api_key:
             if _fetch_pexels_video(query, out_mp4, res, cfg.pexels_api_key):
                 paths.append(out_mp4)
-                continue
-            if _fetch_pexels_photo(query, out_png, res, cfg.pexels_api_key):
-                paths.append(out_png)
+                if progress_cb:
+                    progress_cb(idx, len(scenes))
                 continue
 
-        # 2) Topic-matched real high-res media from assets/media_library
+        # 2) Real moving HD stock video (.mp4) from Mixkit / local stock_videos pack
+        if idx - 1 < len(stock_clips) and stock_clips[idx - 1].exists():
+            shutil.copy2(stock_clips[idx - 1], out_mp4)
+            paths.append(out_mp4)
+            if progress_cb:
+                progress_cb(idx, len(scenes))
+            continue
+
+        # 3) Topic-matched real high-res media from assets/media_library
         if idx - 1 < len(library_picks):
             lib_src = library_picks[idx - 1]
             if lib_src.suffix.lower() == ".mp4":
                 shutil.copy2(lib_src, out_mp4)
                 paths.append(out_mp4)
+                if progress_cb:
+                    progress_cb(idx, len(scenes))
                 continue
             if _prepare_real_image(lib_src, out_png, res):
                 paths.append(out_png)
+                if progress_cb:
+                    progress_cb(idx, len(scenes))
                 continue
 
-        # 3) Layered OM SHREE art fallback (only if library is empty)
+        # 4) Layered OM SHREE art fallback (only if library is empty)
         _render_layered_omshree_scene(scene, out_png, res, seed=idx)
         paths.append(out_png)
+        if progress_cb:
+            progress_cb(idx, len(scenes))
 
     return paths
