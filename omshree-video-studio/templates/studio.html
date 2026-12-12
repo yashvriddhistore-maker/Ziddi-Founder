@@ -534,10 +534,11 @@
               <div class="k-msg k-coach" style="white-space:pre-wrap">Namaste! Main SHREE hoon. Bol kar ya likh kar bataiye, kya karna hai?</div>
             </div>
             <div id="shreeAttachPreview" style="display:none;align-items:center;gap:8px;margin-bottom:6px;padding:6px 10px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;font-size:12px;color:#065F46">
+              <img id="shreeAttachThumb" style="display:none;width:36px;height:36px;object-fit:cover;border-radius:6px" alt="preview" />
               <span id="shreeAttachName" style="font-weight:600"></span>
               <button type="button" onclick="clearShreeFile()" style="border:none;background:none;color:#BE123C;font-weight:800;cursor:pointer;margin-left:auto">×</button>
             </div>
-            <textarea id="kaizenInput" style="min-height:52px;margin-top:0" placeholder="SHREE se baat karein..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
+            <textarea id="kaizenInput" style="min-height:52px;margin-top:0" placeholder="SHREE se baat karein... (Screenshot Ctrl+V se paste kar sakte hain)" onpaste="onShreePaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendKaizenChat(false);}"></textarea>
             <input type="file" id="shreeFileInput" accept="image/*,video/*" style="display:none" onchange="onShreeFilePicked(this)" />
             <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
               <button class="btn" type="button" onclick="document.getElementById('shreeFileInput').click()" title="Attach Image or Video">📎 Image / Video</button>
@@ -1001,20 +1002,60 @@ function renderChatBody(raw) {
   return mediaHtml + (rest ? esc(rest) : "");
 }
 
-function onShreeFilePicked(el) {
-  const f = el.files && el.files[0];
+let _shreePastedFile = null;
+
+function _showShreeAttachment(f) {
   const bar = document.getElementById("shreeAttachPreview");
   const nameEl = document.getElementById("shreeAttachName");
-  if (f && bar && nameEl) {
-    nameEl.textContent = `📎 ${f.name}`;
-    bar.style.display = "flex";
+  const thumb = document.getElementById("shreeAttachThumb");
+  if (!f || !bar || !nameEl) return;
+  nameEl.textContent = `📎 ${f.name || "screenshot.png"}`;
+  if (thumb) {
+    if (f.type && f.type.startsWith("image/")) {
+      thumb.src = URL.createObjectURL(f);
+      thumb.style.display = "block";
+    } else {
+      thumb.style.display = "none";
+    }
+  }
+  bar.style.display = "flex";
+}
+
+function onShreeFilePicked(el) {
+  const f = el.files && el.files[0];
+  if (f) {
+    _shreePastedFile = null;
+    _showShreeAttachment(f);
+  }
+}
+
+function onShreePaste(ev) {
+  const items = (ev.clipboardData && ev.clipboardData.items) ? ev.clipboardData.items : [];
+  for (const item of items) {
+    if (item.kind === "file" && (item.type.startsWith("image/") || item.type.startsWith("video/"))) {
+      const blob = item.getAsFile();
+      if (blob) {
+        ev.preventDefault();
+        const ext = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg");
+        const named = new File([blob], blob.name && blob.name !== "image.png" ? blob.name : `screenshot_${Date.now()}.${ext}`, { type: blob.type });
+        _shreePastedFile = named;
+        const inp = document.getElementById("shreeFileInput");
+        if (inp) inp.value = "";
+        _showShreeAttachment(named);
+        toast("📋 Screenshot attached! Bol kar ya likh kar bhej dein.");
+        return;
+      }
+    }
   }
 }
 
 function clearShreeFile() {
+  _shreePastedFile = null;
   const inp = document.getElementById("shreeFileInput");
   const bar = document.getElementById("shreeAttachPreview");
+  const thumb = document.getElementById("shreeAttachThumb");
   if (inp) inp.value = "";
+  if (thumb) thumb.style.display = "none";
   if (bar) bar.style.display = "none";
 }
 
@@ -1022,7 +1063,7 @@ async function sendKaizenChat(autoRebuild = false) {
   if (!state.selectedId) return;
   const input = document.getElementById("kaizenInput");
   const fileInp = document.getElementById("shreeFileInput");
-  const file = fileInp && fileInp.files && fileInp.files[0];
+  const file = _shreePastedFile || (fileInp && fileInp.files && fileInp.files[0]);
   const message = (input ? input.value : "").trim();
   if (!message && !file) {
     input?.focus();
