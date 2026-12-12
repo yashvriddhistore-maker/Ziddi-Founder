@@ -27,6 +27,7 @@ from engine.aida_planner import (
     slugify,
 )
 from engine.audio_vfx_assembler import assemble_video_and_thumbnail
+from engine.local_voice_clone import is_local_clone_available
 from engine.media_engine import generate_visuals, generate_voiceovers
 from engine.poster import post_approved_project, posting_readiness
 from engine.proofreader import run_proofread
@@ -137,8 +138,40 @@ def _cfg() -> AppConfig:
     return AppConfig.from_env()
 
 
+def _apply_kaizen_rules_to_project(project_id: int, storyboard: Dict[str, Any], cfg: AppConfig) -> tuple[Dict[str, Any], str | None, List[int]]:
+    """Auto-apply all learned Kaizen rules to every newly planned video so the studio continuously improves."""
+    rules = db.list_kaizen_rules(active_only=True)
+    if not rules:
+        return storyboard, None, []
+
+    forced_voice: str | None = None
+    applied_ids: List[int] = []
+    scenes = list(storyboard.get("scenes") or [])
+    vfx_cycle = ("gentle_push_in_zoom", "slow_pan", "tilt", "gentle_pull_out_zoom")
+
+    for r in rules:
+        txt = (r.get("rule_text") or "").strip()
+        low = txt.lower()
+        cat = (r.get("category") or "").lower()
+        applied_ids.append(int(r["id"]))
+
+        if cat == "voice" or any(k in low for k in ("clone", "meri voice", "apni voice", "meri aawaz", "apni aawaz", "my voice")):
+            if is_local_clone_available() and "fast" not in low:
+                forced_voice = "cloned"
+        if cat == "vfx" or any(k in low for k in ("vfx", "static", "zoom", "pan", "tilt", "motion", "smooth")):
+            for i, sc in enumerate(scenes):
+                sc.setdefault("vfx_spec", {})["camera_movement"] = vfx_cycle[i % len(vfx_cycle)]
+        if cat in ("story / script", "visuals", "general") and txt:
+            for sc in scenes:
+                sc["visual_prompt"] = f"{sc.get('visual_prompt', '')} | Kaizen: {txt[:90]}".strip(" |")
+
+    storyboard["scenes"] = scenes
+    storyboard["kaizen_rules_applied"] = [r["rule_text"] for r in rules]
+    return storyboard, forced_voice, applied_ids
+
+
 def _run_plan_stages(project_id: int) -> Dict[str, Any]:
-    """Run Stages 2 -> 3 -> 4 (Outline + Overflow -> AIDA Script -> VFX/SFX Storyboard)."""
+    """Run Stages 2 -> 3 -> 4 (Outline + Overflow -> AIDA Script -> VFX/SFX Storyboard) with Kaizen Memory."""
     cfg = _cfg()
     p = db.get_project(project_id)
     if not p:
@@ -147,10 +180,10 @@ def _run_plan_stages(project_id: int) -> Dict[str, Any]:
     outline, overflow = generate_outline(p, cfg)
     script = generate_script(p, outline, cfg)
     storyboard = generate_storyboard(p, outline, script, cfg)
+    storyboard, forced_voice, applied_ids = _apply_kaizen_rules_to_project(project_id, storyboard, cfg)
     meta = build_metadata_text(storyboard, cfg)
 
-    db.update_project(
-        project_id,
+    updates: Dict[str, Any] = dict(
         outline_json=outline,
         next_video_ideas_json=overflow,
         script_json=script,
@@ -158,9 +191,13 @@ def _run_plan_stages(project_id: int) -> Dict[str, Any]:
         metadata_text=meta,
         current_stage="storyboard",
         status="Draft",
-        progress="Outline, AIDA Script & Storyboard ready — edit any stage or click Render Video",
+        progress=f"Plan ready ({len(applied_ids)} Kaizen rules applied) — click Render Video",
         error="",
     )
+    if forced_voice and p.get("voice_mode") != forced_voice:
+        updates["voice_mode"] = forced_voice
+    db.update_project(project_id, **updates)
+    db.increment_kaizen_applied(applied_ids)
     return db.get_project(project_id)  # type: ignore[return-value]
 
 
@@ -197,20 +234,33 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
         work = out_dir / "_work"
         work.mkdir(parents=True, exist_ok=True)
 
-        audio_items = generate_voiceovers(scenes, work / "audio", p["language"], cfg, offline_mode=offline_mode)
+        voice_mode = p.get("voice_mode") or "fast"
+        v_label = "Cloned Voice (Rahul Vats)" if voice_mode == "cloned" else "Fast Neural Voice"
         db.update_project(
             project_id,
-            progress=f"[{q_label}] Stage 5B · Preparing {len(scenes)} story-synced visuals...",
+            progress=f"[{q_label}] Stage 5A · Generating {v_label}...",
+            progress_pct=18,
+        )
+        audio_items = generate_voiceovers(
+            scenes, work / "audio", p["language"], cfg, offline_mode=offline_mode, voice_mode=voice_mode
+        )
+        db.update_project(
+            project_id,
+            progress=f"[{q_label}] Stage 5B · Matching {len(scenes)} real topic visuals...",
             progress_pct=42,
             eta_seconds=int(total_est * 0.58),
         )
-        image_paths = generate_visuals(scenes, work / "images", p["format_key"], cfg, offline_mode=offline_mode)
+        topic_hint = f"{p.get('topic', '')} {p.get('item_focus', '')} {p.get('origin_context', '')}"
+        image_paths = generate_visuals(
+            scenes, work / "images", p["format_key"], cfg, offline_mode=offline_mode, topic_hint=topic_hint
+        )
 
         for sc, (_, dur) in zip(scenes, audio_items):
             sc["actual_duration_sec"] = round(dur, 2)
 
         manifest = {
-            "voice": cfg.narrator.voice_for(p["language"]),
+            "voice": "XTTS-v2 Cloned (Rahul Vats)" if voice_mode == "cloned" else cfg.narrator.voice_for(p["language"]),
+            "voice_mode": voice_mode,
             "tempo_rate": cfg.narrator.tempo_rate,
             "scenes_rendered": len(scenes),
             "total_vo_sec": round(sum(d for _, d in audio_items), 2),
@@ -291,6 +341,7 @@ def studio_home():
         stages=PIPELINE_STAGES,
         formats=VIDEO_FORMATS,
         narrator=cfg.narrator.to_dict(),
+        local_clone_available=is_local_clone_available(),
     )
 
 
@@ -335,6 +386,8 @@ def api_create_project():
         return jsonify({"error": "Topic is required"}), 400
 
     fmt = payload.get("format_key") if payload.get("format_key") in VIDEO_FORMATS else "detailed"
+    default_v = "cloned" if is_local_clone_available() else "fast"
+    v_mode = payload.get("voice_mode") if payload.get("voice_mode") in ("fast", "cloned") else default_v
     slug = slugify(payload.get("slug") or topic)
     pid = db.create_project(
         {
@@ -342,6 +395,7 @@ def api_create_project():
             "topic": topic,
             "format_key": fmt,
             "language": payload.get("language") or "hi",
+            "voice_mode": v_mode,
             "item_focus": payload.get("item_focus") or "Authentic Nepali Rudraksha",
             "origin_context": payload.get("origin_context") or "Nepal vs Indonesia origin & natural structure",
             "granth_ref": payload.get("granth_ref") or "शिव पुराण एवं सनातन ऋषि परंपरा",
@@ -382,11 +436,15 @@ def api_edit_stage(pid: int, stage_id: str):
 
     data = request.get_json(force=True, silent=True) or {}
     if stage_id == "topic_input":
+        v_mode = data.get("voice_mode", p.get("voice_mode", "fast"))
+        if v_mode not in ("fast", "cloned"):
+            v_mode = "fast"
         db.update_project(
             pid,
             topic=data.get("topic", p["topic"]),
             format_key=data.get("format_key", p["format_key"]),
             language=data.get("language", p["language"]),
+            voice_mode=v_mode,
             item_focus=data.get("item_focus", p["item_focus"]),
             origin_context=data.get("origin_context", p["origin_context"]),
             granth_ref=data.get("granth_ref", p["granth_ref"]),
@@ -606,6 +664,284 @@ def api_import_queue():
             enqueue_render(pid, offline_mode=False)
         created.append(pid)
     return jsonify({"imported_count": len(created), "project_ids": created}), 201
+
+
+def _apply_feedback_to_storyboard(sb: Dict[str, Any], feedback: str, cfg: AppConfig) -> Dict[str, Any]:
+    """Revise storyboard scenes using Gemini if available, else structured rule-based refinement."""
+    scenes = list(sb.get("scenes") or [])
+    if not scenes:
+        return sb
+
+    # Try Gemini revision first when API key is configured
+    if cfg.gemini_api_key:
+        try:
+            import requests  # type: ignore
+
+            prompt = (
+                "You are revising a Hindi/English spiritual video storyboard for brand OM SHREE (narrator: Rahul Vats). "
+                "Apply the user's feedback faithfully to the scenes below. Return ONLY valid JSON with key 'scenes' "
+                "(same count, keeping id, aida_stage, title, narration, subtitle_text, visual_prompt, stock_query, camera_motion, sfx_cue).\n"
+                f"USER FEEDBACK: {feedback}\n"
+                f"CURRENT SCENES JSON: {json.dumps(scenes, ensure_ascii=False)}"
+            )
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={cfg.gemini_api_key}"
+            r = requests.post(
+                url,
+                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}},
+                timeout=30,
+            )
+            if r.ok:
+                txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(txt)
+                if isinstance(parsed.get("scenes"), list) and len(parsed["scenes"]) == len(scenes):
+                    sb["scenes"] = parsed["scenes"]
+                    return sb
+        except Exception:
+            pass
+
+    # Deterministic local revision fallback (always works offline)
+    fb_clean = feedback.strip()
+    fb_low = fb_clean.lower()
+    for i, sc in enumerate(scenes):
+        # Refresh visual prompt & stock query with user's visual cues
+        sc["visual_prompt"] = f"{sc.get('visual_prompt', '')} | Revision focus: {fb_clean}".strip(" |")
+        if any(k in fb_low for k in ("visual", "photo", "image", "video", "scene", "yantra", "rudraksha", "temple", "moti", "pearl", "mandala")):
+            sc["stock_query"] = f"{sc.get('stock_query', '')} {fb_clean[:40]}".strip()
+        # Inject user's core content note cleanly into the main body scene (scene 2 or 3)
+        if i == min(1, len(scenes) - 1) and len(fb_clean) > 6:
+            base_narr = (sc.get("narration") or "").rstrip("।. ")
+            if fb_clean[:24] not in base_narr:
+                sc["narration"] = f"{base_narr}। विशेष ध्यान दें — {fb_clean}।"
+                sc["subtitle_text"] = f"{sc.get('subtitle_text', '')} • {fb_clean[:48]}".strip(" •")
+    sb["scenes"] = scenes
+    return sb
+
+
+@app.route("/api/projects/<int:pid>/revise", methods=["POST"])
+def api_revise_project(pid: int):
+    """Feedback-to-Revise loop: apply user instructions to storyboard/voice/visuals and auto re-render."""
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    feedback = (data.get("feedback") or "").strip()
+    if not feedback:
+        return jsonify({"error": "Please enter your feedback / improvement instructions first."}), 400
+
+    cfg = _cfg()
+    if not p.get("storyboard_json"):
+        p = _run_plan_stages(pid)
+
+    sb = dict(p["storyboard_json"] or {})
+    sb = _apply_feedback_to_storyboard(sb, feedback, cfg)
+
+    # Smart voice_mode update from explicit param or feedback keywords
+    voice_mode = data.get("voice_mode") or p.get("voice_mode") or "fast"
+    fb_low = feedback.lower()
+    if any(k in fb_low for k in ("clone", "cloned", "meri voice", "apni voice", "meri aawaz", "apni aawaz", "my voice")):
+        if is_local_clone_available():
+            voice_mode = "cloned"
+    elif any(k in fb_low for k in ("fast voice", "neural voice", "madhur")):
+        voice_mode = "fast"
+
+    # Clear cached scene audio/images so revised voice & visuals always render fresh
+    out_dir_str = p.get("out_dir") or ""
+    if out_dir_str:
+        import shutil
+        work_dir = Path(out_dir_str) / "_work"
+        for sub in ("audio", "images"):
+            sub_p = work_dir / sub
+            if sub_p.exists():
+                shutil.rmtree(sub_p, ignore_errors=True)
+
+    rev_num = int(p.get("revision_count") or 0) + 1
+    rev_log = list(p.get("revision_log_json") or [])
+    rev_log.append({"rev": rev_num, "at": db.now(), "feedback": feedback, "voice_mode": voice_mode})
+
+    db.update_project(
+        pid,
+        storyboard_json=sb,
+        voice_mode=voice_mode,
+        revision_count=rev_num,
+        revision_log_json=rev_log,
+        reviewer_note=f"Rev #{rev_num}: {feedback}",
+        approval_decision="",
+        status="Draft",
+        current_stage="storyboard",
+        progress=f"Applied Revision #{rev_num} — queuing fresh preview render...",
+        error="",
+    )
+
+    auto_render = bool(data.get("auto_render", True))
+    sync_mode = bool(data.get("sync", False))
+    offline_mode = bool(data.get("offline", False))
+
+    if auto_render:
+        if sync_mode:
+            proj = _run_render_and_proofread(pid, offline_mode=offline_mode, quality="preview")
+            return jsonify({"project": proj, "revision": rev_num})
+        enqueue_render(pid, offline_mode=offline_mode, quality="preview")
+
+    return jsonify({"project": db.get_project(pid), "revision": rev_num}), 202
+
+
+def _classify_kaizen_categories(text: str) -> List[str]:
+    low = text.lower()
+    cats: List[str] = []
+    if any(k in low for k in ("voice", "clone", "cloned", "aawaz", "awaz", "bolne", "narrator", "audio")):
+        cats.append("Voice")
+    if any(k in low for k in ("vfx", "static", "zoom", "pan", "tilt", "motion", "transition", "animation", "effect", "hil", "movement")):
+        cats.append("VFX")
+    if any(k in low for k in ("visual", "photo", "image", "picture", "scene", "clip", "footage", "background")):
+        cats.append("Visuals")
+    if any(k in low for k in ("story", "script", "hook", "intro", "outro", "shastra", "content", "point", "dialogue", "kahani")):
+        cats.append("Story / Script")
+    if any(k in low for k in ("subtitle", "caption", "font", "speed", "slow", "fast", "pace", "music", "sfx")):
+        cats.append("Pacing / Subtitles")
+    return cats or ["General"]
+
+
+@app.route("/api/kaizen/rules", methods=["GET"])
+def api_list_kaizen_rules():
+    return jsonify({"rules": db.list_kaizen_rules(active_only=False)})
+
+
+@app.route("/api/kaizen/rules/<int:rid>", methods=["DELETE"])
+def api_delete_kaizen_rule(rid: int):
+    db.delete_kaizen_rule(rid)
+    return jsonify({"deleted": rid})
+
+
+@app.route("/api/projects/<int:pid>/kaizen", methods=["GET"])
+def api_get_project_kaizen(pid: int):
+    return jsonify(
+        {
+            "chats": db.list_kaizen_chats(pid),
+            "rules": db.list_kaizen_rules(active_only=True),
+        }
+    )
+
+
+@app.route("/api/projects/<int:pid>/kaizen/chat", methods=["POST"])
+def api_kaizen_chat(pid: int):
+    """Kaizen Learning Chatbot: learn permanently from user feedback, apply to current video, and rebuild."""
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    msg = (data.get("message") or "").strip()
+    if not msg:
+        return jsonify({"error": "Please type your feedback for the Kaizen Coach."}), 400
+
+    save_rule = bool(data.get("save_rule", True))
+    auto_rebuild = bool(data.get("auto_rebuild", True))
+    sync_mode = bool(data.get("sync", False))
+    offline_mode = bool(data.get("offline", False))
+
+    cats = _classify_kaizen_categories(msg)
+    primary_cat = cats[0]
+    db.add_kaizen_chat(pid, "user", msg, category=", ".join(cats))
+
+    cfg = _cfg()
+    if not p.get("storyboard_json"):
+        p = _run_plan_stages(pid)
+
+    sb = dict(p["storyboard_json"] or {})
+    sb = _apply_feedback_to_storyboard(sb, msg, cfg)
+
+    # Apply VFX camera movement variety when VFX/static/motion mentioned
+    actions_taken: List[str] = []
+    if "VFX" in cats:
+        vfx_cycle = ("gentle_push_in_zoom", "slow_pan", "tilt", "gentle_pull_out_zoom")
+        for i, sc in enumerate(sb.get("scenes") or []):
+            sc.setdefault("vfx_spec", {})["camera_movement"] = vfx_cycle[i % len(vfx_cycle)]
+        actions_taken.append("720p 24fps Smooth Ken Burns VFX (Zoom/Pan/Tilt + Crossfade + Warm Grade) ON kiya")
+
+    # Apply Voice engine preference
+    voice_mode = data.get("voice_mode") or p.get("voice_mode") or ("cloned" if is_local_clone_available() else "fast")
+    low = msg.lower()
+    if "Voice" in cats:
+        if any(k in low for k in ("fast", "neural", "madhur")):
+            voice_mode = "fast"
+            actions_taken.append("Voice ko Fast Neural Voice par set kiya")
+        elif is_local_clone_available():
+            voice_mode = "cloned"
+            actions_taken.append("Aapki Cloned Voice (XTTS-v2 — Rahul Vats) activate ki")
+
+    if "Story / Script" in cats:
+        actions_taken.append("Story / Script & narration me aapka feedback apply kiya")
+    if "Visuals" in cats:
+        actions_taken.append("Topic-matched real visuals & visual prompts update kiye")
+    if not actions_taken:
+        actions_taken.append("Storyboard aur render settings me aapka input apply kiya")
+
+    saved_rule_id = None
+    if save_rule:
+        saved_rule_id = db.add_kaizen_rule(primary_cat, msg, source_project_id=pid)
+
+    # Clear cached audio, images, and clips so fresh voice + VFX always rebuild cleanly
+    out_dir_str = p.get("out_dir") or ""
+    if out_dir_str:
+        import shutil
+        work_dir = Path(out_dir_str) / "_work"
+        for sub in ("audio", "images", "clips_preview", "clips_hd1080"):
+            sub_p = work_dir / sub
+            if sub_p.exists():
+                shutil.rmtree(sub_p, ignore_errors=True)
+
+    rev_num = int(p.get("revision_count") or 0) + 1
+    rev_log = list(p.get("revision_log_json") or [])
+    rev_log.append({"rev": rev_num, "at": db.now(), "feedback": msg, "categories": cats, "voice_mode": voice_mode})
+
+    db.update_project(
+        pid,
+        storyboard_json=sb,
+        voice_mode=voice_mode,
+        revision_count=rev_num,
+        revision_log_json=rev_log,
+        reviewer_note=f"Kaizen Rev #{rev_num} [{', '.join(cats)}]: {msg}",
+        approval_decision="",
+        status="Draft",
+        current_stage="storyboard",
+        progress=f"Kaizen Rev #{rev_num} applied — rebuilding with updated VFX/Voice/Script...",
+        error="",
+    )
+
+    coach_reply = (
+        f"Samajh gaya! [{', '.join(cats)}] feedback note kar liya.\n"
+        f"• Is video (#{pid}) me: " + "; ".join(actions_taken) + ".\n"
+        + (
+            f"• 🧠 Kaizen Memory me Rule #{saved_rule_id} permanently save ho gaya — ab aage banne wale har naye video me ye rule automatically apply hoga!\n"
+            if saved_rule_id
+            else ""
+        )
+        + (f"• 🔄 Revision #{rev_num} rebuild start kar diya hai!" if auto_rebuild else "• Changes save ho gaye hain.")
+    )
+    db.add_kaizen_chat(pid, "coach", coach_reply, category=", ".join(cats))
+
+    if auto_rebuild:
+        if sync_mode:
+            proj = _run_render_and_proofread(pid, offline_mode=offline_mode, quality="preview")
+            return jsonify(
+                {
+                    "project": proj,
+                    "revision": rev_num,
+                    "reply": coach_reply,
+                    "chats": db.list_kaizen_chats(pid),
+                    "rules": db.list_kaizen_rules(active_only=True),
+                }
+            )
+        enqueue_render(pid, offline_mode=offline_mode, quality="preview")
+
+    return jsonify(
+        {
+            "project": db.get_project(pid),
+            "revision": rev_num,
+            "reply": coach_reply,
+            "chats": db.list_kaizen_chats(pid),
+            "rules": db.list_kaizen_rules(active_only=True),
+        }
+    ), 202
 
 
 @app.route("/api/projects/<int:pid>/approve", methods=["POST"])

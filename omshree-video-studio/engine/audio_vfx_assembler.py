@@ -40,28 +40,38 @@ def _run_ff(cmd: List[str], cwd: Path | None = None) -> None:
         raise RuntimeError(f"FFmpeg error:\n{tail}")
 
 
-def _camera_vfx_filter(camera_move: str, frames: int, w: int, h: int, fps: int) -> str:
-    """Implement slow_pan, tilt, and gentle_push_in_zoom with warm rim-light tone."""
+def _camera_vfx_filter(camera_move: str, frames: int, w: int, h: int, fps: int, idx: int = 1) -> str:
+    """Implement smooth cinematic Ken Burns VFX (slow_pan, tilt, push-in, pull-out) + warm grade + vignette."""
     frames = max(2, frames)
-    step = round(0.10 / frames, 6)
-    if camera_move == "slow_pan":
-        z = "1.12"
+    zoom_span = 0.16
+    step = round(zoom_span / frames, 6)
+    # Vary motion across scenes if all scenes have same default
+    moves = ("gentle_push_in_zoom", "slow_pan", "tilt", "gentle_pull_out_zoom")
+    move = camera_move if camera_move in moves else moves[(idx - 1) % len(moves)]
+
+    if move == "slow_pan":
+        z = "1.18"
         x = f"(iw-iw/zoom)*(on/{frames})"
         y = "ih/2-(ih/zoom/2)"
-    elif camera_move == "tilt":
-        z = "1.12"
+    elif move == "tilt":
+        z = "1.18"
         x = "iw/2-(iw/zoom/2)"
         y = f"(ih-ih/zoom)*(on/{frames})"
+    elif move == "gentle_pull_out_zoom":
+        z = f"max(1.0,1.16-on*{step})"
+        x = "iw/2-(iw/zoom/2)"
+        y = "ih/2-(ih/zoom/2)"
     else:  # gentle_push_in_zoom
-        z = f"min(1.10,1.0+on*{step})"
+        z = f"min(1.16,1.0+on*{step})"
         x = "iw/2-(iw/zoom/2)"
         y = "ih/2-(ih/zoom/2)"
 
     return (
-        f"scale={int(w * 1.22)}:{int(h * 1.22)}:force_original_aspect_ratio=increase,"
-        f"crop={int(w * 1.22)}:{int(h * 1.22)},"
+        f"scale={int(w * 1.28)}:{int(h * 1.28)}:force_original_aspect_ratio=increase,"
+        f"crop={int(w * 1.28)}:{int(h * 1.28)},"
         f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={w}x{h}:fps={fps},"
-        f"eq=contrast=1.04:saturation=1.06,"
+        f"eq=contrast=1.06:saturation=1.10:gamma_r=1.03:gamma_b=0.97,"
+        f"vignette=PI/6,"
         f"format=yuv420p"
     )
 
@@ -200,7 +210,8 @@ def assemble_video_and_thumbnail(
     base_res = VIDEO_FORMATS[format_key]["resolution"]
     is_vert = base_res[1] > base_res[0]
 
-    if quality == "preview":
+    if quality == "preview" and low_ram:
+        # Render Free 512MB RAM cloud-safe fast preview
         res = (480, 854) if is_vert else (854, 480)
         fps = 4
         xfade = 0.0
@@ -208,15 +219,28 @@ def assemble_video_and_thumbnail(
         crf = "28"
         a_br = "96k"
         use_concat_demuxer = True
-        threads = ["-threads", "2"] if low_ram else []
+        use_vfx = False
+        threads = ["-threads", "2"]
+    elif quality == "preview":
+        # Local PC preview: smooth 720p 24fps real VFX (Ken Burns pan/tilt/zoom + crossfades)
+        res = (720, 1280) if is_vert else (1280, 720)
+        fps = 24
+        xfade = 0.45
+        preset = "veryfast"
+        crf = "22"
+        a_br = "160k"
+        use_concat_demuxer = False
+        use_vfx = True
+        threads = []
     else:  # hd1080 final master
         res = base_res
         fps = 24 if low_ram else 30
-        xfade = 0.0 if low_ram else 0.45
+        xfade = 0.0 if low_ram else 0.50
         preset = "ultrafast" if low_ram else "veryfast"
         crf = "20" if low_ram else "18"
         a_br = "192k"
         use_concat_demuxer = low_ram
+        use_vfx = True
         threads = ["-threads", "2"] if low_ram else []
 
     w, h = res
@@ -238,13 +262,20 @@ def assemble_video_and_thumbnail(
     for idx, (scene, img_p, (aud_p, dur)) in enumerate(zip(scenes, image_paths, audio_items), start=1):
         cam = (scene.get("vfx_spec") or {}).get("camera_movement", "gentle_push_in_zoom")
         frames = max(fps, int(round(dur * fps)))
-        # Ultra-fast static scale in 480p concept preview (10x faster on Render Free 0.1 CPU); full VFX zoompan in 1080p master
-        if quality == "preview":
+        is_video_asset = img_p.suffix.lower() in (".mp4", ".mov", ".webm")
+
+        if is_video_asset:
+            vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},eq=contrast=1.06:saturation=1.10,vignette=PI/6,format=yuv420p"
+            tune = []
+            src_args = ["-stream_loop", "-1", "-i", str(img_p)]
+        elif not use_vfx:
             vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},format=yuv420p"
             tune = ["-tune", "stillimage"]
+            src_args = ["-loop", "1", "-framerate", str(fps), "-i", str(img_p)]
         else:
-            vf = _camera_vfx_filter(cam, frames, w, h, fps)
+            vf = _camera_vfx_filter(cam, frames, w, h, fps, idx=idx)
             tune = []
+            src_args = ["-loop", "1", "-framerate", str(fps), "-i", str(img_p)]
         clip_p = clips_dir / f"clip_{idx:02d}.mp4"
 
         if scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
@@ -252,7 +283,7 @@ def assemble_video_and_thumbnail(
             pad_y = (145 if h > w else 68) if quality == "preview" else (350 if h > w else 155)
             _run_ff(
                 [
-                    ffmpeg, "-y", *threads, "-loop", "1", "-framerate", str(fps), "-i", str(img_p), "-i", str(aud_p), "-i", str(host_badge),
+                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p), "-i", str(host_badge),
                     "-filter_complex", f"[0:v]{vf}[bg];[bg][2:v]overlay={pad_x}:H-h-{pad_y}[outv]",
                     "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
                     "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
@@ -262,7 +293,7 @@ def assemble_video_and_thumbnail(
         else:
             _run_ff(
                 [
-                    ffmpeg, "-y", *threads, "-loop", "1", "-framerate", str(fps), "-i", str(img_p), "-i", str(aud_p),
+                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p),
                     "-vf", vf, "-t", f"{dur:.3f}",
                     "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),

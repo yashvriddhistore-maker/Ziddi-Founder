@@ -22,6 +22,7 @@ JSON_FIELDS = {
     "proof_report_json",
     "posting_result_json",
     "next_video_ideas_json",
+    "revision_log_json",
 }
 
 PROJECT_COLUMNS: Dict[str, str] = {
@@ -29,6 +30,7 @@ PROJECT_COLUMNS: Dict[str, str] = {
     "topic": "TEXT NOT NULL DEFAULT ''",
     "format_key": "TEXT NOT NULL DEFAULT 'detailed'",  # short | detailed
     "language": "TEXT NOT NULL DEFAULT 'hi'",
+    "voice_mode": "TEXT NOT NULL DEFAULT 'fast'",  # fast | cloned
     "item_focus": "TEXT DEFAULT ''",
     "origin_context": "TEXT DEFAULT ''",
     "granth_ref": "TEXT DEFAULT ''",
@@ -40,6 +42,8 @@ PROJECT_COLUMNS: Dict[str, str] = {
     "eta_seconds": "INTEGER DEFAULT 0",
     "render_started_at": "TEXT DEFAULT ''",
     "render_quality": "TEXT DEFAULT 'preview'",
+    "revision_count": "INTEGER DEFAULT 0",
+    "revision_log_json": "TEXT DEFAULT ''",
     "error": "TEXT DEFAULT ''",
     # Editable stage payloads
     "outline_json": "TEXT DEFAULT ''",
@@ -109,6 +113,33 @@ def init_db() -> None:
                 city TEXT DEFAULT '',
                 notes TEXT DEFAULT '',
                 status TEXT DEFAULT 'New',
+                created_at TEXT DEFAULT ''
+            )
+            """
+        )
+
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS kaizen_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL DEFAULT 'General',
+                rule_text TEXT NOT NULL,
+                source_project_id INTEGER DEFAULT 0,
+                active INTEGER DEFAULT 1,
+                applied_count INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT ''
+            )
+            """
+        )
+
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS kaizen_chats (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user',
+                message TEXT NOT NULL,
+                category TEXT DEFAULT '',
                 created_at TEXT DEFAULT ''
             )
             """
@@ -206,3 +237,54 @@ def create_order(data: Dict[str, Any]) -> int:
 def list_orders() -> List[Dict[str, Any]]:
     with _conn() as c:
         return [dict(r) for r in c.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()]
+
+
+def add_kaizen_rule(category: str, rule_text: str, source_project_id: int = 0) -> int:
+    with _lock, _conn() as c:
+        cur = c.execute(
+            """
+            INSERT INTO kaizen_rules (category, rule_text, source_project_id, active, applied_count, created_at)
+            VALUES (?, ?, ?, 1, 0, ?)
+            """,
+            (category.strip() or "General", rule_text.strip(), int(source_project_id), now()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_kaizen_rules(active_only: bool = False) -> List[Dict[str, Any]]:
+    q = "SELECT * FROM kaizen_rules WHERE active = 1 ORDER BY id DESC" if active_only else "SELECT * FROM kaizen_rules ORDER BY id DESC"
+    with _conn() as c:
+        return [dict(r) for r in c.execute(q).fetchall()]
+
+
+def delete_kaizen_rule(rule_id: int) -> None:
+    with _lock, _conn() as c:
+        c.execute("DELETE FROM kaizen_rules WHERE id = ?", (rule_id,))
+
+
+def increment_kaizen_applied(rule_ids: List[int]) -> None:
+    if not rule_ids:
+        return
+    with _lock, _conn() as c:
+        for rid in rule_ids:
+            c.execute("UPDATE kaizen_rules SET applied_count = applied_count + 1 WHERE id = ?", (rid,))
+
+
+def add_kaizen_chat(project_id: int, role: str, message: str, category: str = "") -> int:
+    with _lock, _conn() as c:
+        cur = c.execute(
+            """
+            INSERT INTO kaizen_chats (project_id, role, message, category, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (int(project_id), role, message.strip(), category, now()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_kaizen_chats(project_id: int) -> List[Dict[str, Any]]:
+    with _conn() as c:
+        rows = c.execute(
+            "SELECT * FROM kaizen_chats WHERE project_id = ? ORDER BY id ASC", (int(project_id),)
+        ).fetchall()
+        return [dict(r) for r in rows]

@@ -6,6 +6,7 @@ import asyncio
 import math
 import random
 import re
+import shutil
 import struct
 import subprocess
 import wave
@@ -15,7 +16,7 @@ from typing import Any, Dict, List, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from config import AppConfig, SFX_DIR, VIDEO_FORMATS, find_ffmpeg
+from config import ASSETS_DIR, AppConfig, SFX_DIR, VIDEO_FORMATS, find_ffmpeg
 
 
 # ---------------------------------------------------------------------------
@@ -145,8 +146,9 @@ def generate_voiceovers(
     language: str,
     cfg: AppConfig,
     offline_mode: bool = False,
+    voice_mode: str = "fast",
 ) -> List[Tuple[Path, float]]:
-    """Generate slow-tempo locked narrator audio with natural 0.65s pauses."""
+    """Generate slow-tempo locked narrator audio (supports local XTTS-v2 cloned voice or fast neural TTS)."""
     audio_dir.mkdir(parents=True, exist_ok=True)
     ffmpeg_exe = find_ffmpeg()
     voice = cfg.narrator.voice_for(language)
@@ -156,14 +158,27 @@ def generate_voiceovers(
 
     for idx, scene in enumerate(scenes, start=1):
         text = (scene.get("narration") or scene.get("subtitle") or "").strip()
+        clone_wav = audio_dir / f"scene_{idx:02d}_clone.wav"
         raw_mp3 = audio_dir / f"scene_{idx:02d}_raw.mp3"
         raw_wav = audio_dir / f"scene_{idx:02d}_raw.wav"
         norm_wav = audio_dir / f"scene_{idx:02d}.wav"
 
         src: Path | None = None
-        if raw_mp3.exists() and raw_mp3.stat().st_size > 1000:
+        if voice_mode == "cloned":
+            if clone_wav.exists() and clone_wav.stat().st_size > 1000:
+                src = clone_wav
+            else:
+                try:
+                    from engine.local_voice_clone import synthesize_cloned_speech
+
+                    synthesize_cloned_speech(text=text, out_wav=clone_wav, language=language)
+                    src = clone_wav
+                except Exception as exc:
+                    print(f"[Voice] Local clone failed on scene {idx} ({exc}); falling back to neural voice.")
+
+        if src is None and raw_mp3.exists() and raw_mp3.stat().st_size > 1000:
             src = raw_mp3
-        elif not offline_mode and cfg.elevenlabs_api_key and cfg.elevenlabs_voice_id:
+        elif src is None and not offline_mode and cfg.elevenlabs_api_key and cfg.elevenlabs_voice_id:
             try:
                 import requests  # type: ignore
 
@@ -320,24 +335,157 @@ def _render_layered_omshree_scene(scene: Dict[str, Any], out_path: Path, res: Tu
     canvas.convert("RGB").save(out_path, quality=94)
 
 
+def _fetch_pexels_video(query: str, out_path: Path, res: Tuple[int, int], api_key: str) -> bool:
+    """Download a moving HD stock video clip (.mp4) from Pexels Videos API."""
+    import requests  # type: ignore
+
+    orientation = "portrait" if res[1] > res[0] else "landscape"
+    try:
+        r = requests.get(
+            "https://api.pexels.com/videos/search",
+            headers={"Authorization": api_key},
+            params={"query": query, "per_page": 3, "orientation": orientation},
+            timeout=15,
+        )
+        r.raise_for_status()
+        videos = r.json().get("videos") or []
+        for vid in videos:
+            files = sorted(
+                [f for f in (vid.get("video_files") or []) if f.get("file_type") == "video/mp4" and f.get("link")],
+                key=lambda f: abs((f.get("width") or 1280) - res[0]),
+            )
+            if not files:
+                continue
+            resp = requests.get(files[0]["link"], timeout=30, stream=True)
+            resp.raise_for_status()
+            with open(out_path, "wb") as fp:
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if chunk:
+                        fp.write(chunk)
+            if out_path.exists() and out_path.stat().st_size > 50_000:
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def _pick_library_media(topic_hint: str, count: int) -> List[Path]:
+    """Select distinct real high-res visuals from assets/media_library matched to the video topic."""
+    lib_dir = ASSETS_DIR / "media_library"
+    if not lib_dir.exists():
+        return []
+
+    all_files = sorted(
+        [p for p in lib_dir.iterdir() if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".mp4")]
+    )
+    if not all_files:
+        return []
+
+    hint = (topic_hint or "").lower()
+    yantra_pref = [
+        "scene_03_yantra_intro.png",
+        "shree_meru_yantra_poster.png",
+        "scene_01_genesis.png",
+        "scene_02_sage.png",
+        "scene_05_yantra_transition.png",
+        "05_spiritual_outro.jpg",
+    ]
+    pearl_pref = [
+        "01_cancer_cosmic.jpg",
+        "02_natural_pearl.jpg",
+        "03_rudraksha_pearl.jpg",
+        "04_pearl_ring.jpg",
+        "05_spiritual_outro.jpg",
+        "scene_02_sage.png",
+    ]
+    rudraksha_pref = [
+        "03_rudraksha_pearl.jpg",
+        "scene_01_genesis.png",
+        "scene_02_sage.png",
+        "05_spiritual_outro.jpg",
+        "scene_05_yantra_transition.png",
+        "scene_03_yantra_intro.png",
+    ]
+
+    if any(k in hint for k in ("yantra", "यंत्र", "shree", "श्री", "meru", "मेरु", "vidya", "विद्या")):
+        preferred = yantra_pref
+    elif any(k in hint for k in ("moti", "मोती", "pearl", "kark", "कर्क", "cancer", "moon", "चंद्र", "ratna", "रत्न")):
+        preferred = pearl_pref
+    else:
+        preferred = rudraksha_pref
+
+    by_name = {p.name.lower(): p for p in all_files}
+    ordered: List[Path] = []
+    for name in preferred:
+        p = by_name.get(name.lower())
+        if p and p not in ordered:
+            ordered.append(p)
+    for p in all_files:
+        if p not in ordered:
+            ordered.append(p)
+
+    # Rotate deterministically if topic has more scenes than library files
+    return [ordered[i % len(ordered)] for i in range(count)]
+
+
+def _prepare_real_image(src_path: Path, out_path: Path, res: Tuple[int, int]) -> bool:
+    """Fit a real high-res image to exact frame size + subtle bottom scrim for crisp Devanagari subtitles."""
+    try:
+        base = _fit_cover(Image.open(src_path), res).convert("RGBA")
+        w, h = res
+        scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(scrim)
+        start_y = int(h * 0.68)
+        for y in range(start_y, h):
+            a = int(165 * ((y - start_y) / max(1, h - start_y)))
+            sd.line((0, y, w, y), fill=(8, 10, 14, a))
+        out = Image.alpha_composite(base, scrim).convert("RGB")
+        out.save(out_path, quality=94)
+        return True
+    except Exception:
+        return False
+
+
 def generate_visuals(
     scenes: List[Dict[str, Any]],
     images_dir: Path,
     format_key: str,
     cfg: AppConfig,
     offline_mode: bool = False,
+    topic_hint: str = "",
 ) -> List[Path]:
     images_dir.mkdir(parents=True, exist_ok=True)
     res = VIDEO_FORMATS[format_key]["resolution"]
     paths: List[Path] = []
+    library_picks = _pick_library_media(topic_hint, len(scenes))
 
     for idx, scene in enumerate(scenes, start=1):
-        out_p = images_dir / f"scene_{idx:02d}.png"
-        ok = False
-        if not offline_mode and cfg.pexels_api_key and scene.get("visual_mode") == "stock_footage":
-            ok = _fetch_pexels_photo(scene.get("stock_query") or "Himalayan mountains", out_p, res, cfg.pexels_api_key)
-        if not ok:
-            _render_layered_omshree_scene(scene, out_p, res, seed=idx)
-        paths.append(out_p)
+        out_png = images_dir / f"scene_{idx:02d}.png"
+        out_mp4 = images_dir / f"scene_{idx:02d}.mp4"
+        query = scene.get("stock_query") or scene.get("visual_prompt") or topic_hint or "sacred temple golden light"
+
+        # 1) Moving HD stock video clip if Pexels API key is configured
+        if not offline_mode and cfg.pexels_api_key:
+            if _fetch_pexels_video(query, out_mp4, res, cfg.pexels_api_key):
+                paths.append(out_mp4)
+                continue
+            if _fetch_pexels_photo(query, out_png, res, cfg.pexels_api_key):
+                paths.append(out_png)
+                continue
+
+        # 2) Topic-matched real high-res media from assets/media_library
+        if idx - 1 < len(library_picks):
+            lib_src = library_picks[idx - 1]
+            if lib_src.suffix.lower() == ".mp4":
+                shutil.copy2(lib_src, out_mp4)
+                paths.append(out_mp4)
+                continue
+            if _prepare_real_image(lib_src, out_png, res):
+                paths.append(out_png)
+                continue
+
+        # 3) Layered OM SHREE art fallback (only if library is empty)
+        _render_layered_omshree_scene(scene, out_png, res, seed=idx)
+        paths.append(out_png)
 
     return paths
