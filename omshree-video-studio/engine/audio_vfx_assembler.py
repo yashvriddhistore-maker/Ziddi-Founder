@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -37,6 +38,51 @@ def _run_ff(cmd: List[str], cwd: Path | None = None) -> None:
     proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8", errors="ignore")
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.splitlines()[-20:])
+        raise RuntimeError(f"FFmpeg error:\n{tail}")
+
+
+def _run_ff_with_progress(
+    cmd: List[str],
+    total_dur_sec: float,
+    on_tick: Optional[Callable[[float, float, float], None]] = None,
+    cwd: Path | None = None,
+) -> None:
+    """Run FFmpeg with -progress pipe:1 so long passes report real encoded seconds & true live ETA."""
+    if not on_tick or total_dur_sec <= 0.5:
+        _run_ff(cmd, cwd=cwd)
+        return
+    # Inject -progress pipe:1 -nostats right after ffmpeg binary
+    full_cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    proc = subprocess.Popen(
+        full_cmd,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="ignore",
+        bufsize=1,
+    )
+    t0 = time.monotonic()
+    last_emit = 0.0
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.strip()
+        if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+            val_s = line.split("=", 1)[1].strip()
+            if val_s.isdigit():
+                enc_sec = int(val_s) / 1_000_000.0
+                now_m = time.monotonic()
+                if now_m - last_emit >= 2.0 and enc_sec > 0.2:
+                    last_emit = now_m
+                    elapsed = max(0.5, now_m - t0)
+                    frac = max(0.01, min(0.99, enc_sec / total_dur_sec))
+                    speed_x = enc_sec / elapsed
+                    rem_sec = max(2.0, ((total_dur_sec - enc_sec) / max(0.05, speed_x)) * 1.15)
+                    on_tick(frac, rem_sec, speed_x)
+    _, err = proc.communicate()
+    if proc.returncode != 0:
+        tail = "\n".join((err or "").splitlines()[-20:])
         raise RuntimeError(f"FFmpeg error:\n{tail}")
 
 
@@ -423,15 +469,27 @@ def assemble_video_and_thumbnail(
     f_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0[aout]")
 
     if progress_cb:
-        progress_cb(0.75, "Stage 6 · Burning subtitles, logo & auto-ducked audio...")
+        progress_cb(0.72, "Stage 6 · Burning subtitles, logo & auto-ducked audio...")
 
-    _run_ff(
+    total_video_dur = max(1.0, sum(durations) - max(0.0, xfade) * max(0, len(durations) - 1))
+
+    def _on_pass2_tick(p2_frac: float, p2_rem: float, speed_x: float) -> None:
+        if progress_cb:
+            # Map Pass 2 (0.0 -> 1.0) onto Stage 6 fraction (0.72 -> 0.96)
+            s6_f = 0.72 + 0.24 * p2_frac
+            pct_p2 = int(round(p2_frac * 100))
+            # Encode exact measured remaining seconds in suffix so app.py uses true FFmpeg ETA!
+            progress_cb(s6_f, f"Stage 6 · Final mix {pct_p2}% ({speed_x:.2f}x speed)__ETA__{int(round(p2_rem))}")
+
+    _run_ff_with_progress(
         [
             ffmpeg, "-y", *threads, *inputs, "-filter_complex", ";".join(f_parts),
             "-map", f"[{v_cur}]", "-map", "[aout]",
             "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", a_br, "-movflags", "+faststart", str(final_video),
         ],
+        total_dur_sec=total_video_dur,
+        on_tick=_on_pass2_tick,
         cwd=work,
     )
 

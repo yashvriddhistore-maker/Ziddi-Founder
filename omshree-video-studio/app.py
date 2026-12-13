@@ -332,6 +332,19 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
         def _on_asm(frac_s6: float, msg: str) -> None:
             f_clamped = max(0.0, min(1.0, frac_s6))
             pct = 15 + int(79 * f_clamped)
+            if "__ETA__" in msg:
+                clean_msg, eta_str = msg.split("__ETA__", 1)
+                try:
+                    exact_eta = max(2, int(eta_str.strip()))
+                    db.update_project(
+                        project_id,
+                        progress=f"[{q_label}] {clean_msg.strip()}",
+                        progress_pct=int(pct),
+                        eta_seconds=exact_eta,
+                    )
+                    return
+                except Exception:
+                    msg = clean_msg.strip()
             _report_progress(pct, msg, s6_frac=f_clamped)
 
         assembled = assemble_video_and_thumbnail(
@@ -924,7 +937,10 @@ def api_part2_visuals(pid: int):
                     eta_seconds=int(round(rem)),
                 )
 
-            generate_visuals(scenes, img_dir, p["format_key"], cfg, offline_mode=False, topic_hint=topic_hint, progress_cb=_on_vis)
+            shuffle_seed = int(time.time()) if force else 0
+            generate_visuals(
+                scenes, img_dir, p["format_key"], cfg, offline_mode=False, topic_hint=topic_hint, progress_cb=_on_vis, shuffle_seed=shuffle_seed
+            )
             db.update_project(
                 pid,
                 status="Draft",

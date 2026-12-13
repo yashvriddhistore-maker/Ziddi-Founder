@@ -60,28 +60,38 @@ def fetch_mixkit_clip(slug: str, dest: Path, pick_index: int = 0) -> Optional[Pa
     return None
 
 
-def ensure_stock_video_pack(topic_hint: str = "", count: int = 4) -> List[Path]:
-    """Ensure at least `count` real moving HD stock video (.mp4) clips exist locally for the topic."""
+def ensure_stock_video_pack(topic_hint: str = "", count: int = 4, shuffle_seed: int = 0) -> List[Path]:
+    """Ensure at least `count` real moving HD stock video (.mp4) clips exist locally for the topic.
+    When shuffle_seed > 0 (user clicked Regenerate), pick different clip indices so visuals visibly refresh!
+    """
     STOCK_VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
     hint = (topic_hint or "").lower()
-    slugs = _MIXKIT_SLUGS["default"]
+    slugs = list(_MIXKIT_SLUGS["default"])
     for key, s_list in _MIXKIT_SLUGS.items():
         if key != "default" and key in hint:
-            slugs = s_list
+            slugs = list(s_list)
             break
+
+    # Rotate slug order & pick index when shuffle_seed > 0 so Regenerate fetches genuinely new clips!
+    offset = (shuffle_seed % 11) if shuffle_seed else 0
+    if offset:
+        slugs = slugs[offset % len(slugs):] + slugs[:offset % len(slugs)]
 
     clips: List[Path] = []
     for idx in range(count):
         slug = slugs[idx % len(slugs)]
-        fname = f"stock_{slug}_{idx + 1:02d}.mp4"
+        pick_i = idx + offset
+        fname = f"stock_{slug}_p{pick_i:02d}.mp4" if offset else f"stock_{slug}_{idx + 1:02d}.mp4"
         dest = STOCK_VIDEOS_DIR / fname
-        got = fetch_mixkit_clip(slug, dest, pick_index=idx)
+        got = fetch_mixkit_clip(slug, dest, pick_index=pick_i)
         if got and got.exists():
             clips.append(got)
 
-    # Fallback: use any existing .mp4 in assets/stock_videos/
+    # Fallback: use any existing .mp4 in assets/stock_videos/ (rotated by offset)
     if len(clips) < count:
         existing = sorted([p for p in STOCK_VIDEOS_DIR.glob("*.mp4") if p.stat().st_size > 80_000])
+        if existing and offset:
+            existing = existing[offset % len(existing):] + existing[:offset % len(existing)]
         for p in existing:
             if p not in clips:
                 clips.append(p)

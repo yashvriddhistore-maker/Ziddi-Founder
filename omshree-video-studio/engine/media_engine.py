@@ -346,7 +346,7 @@ def _render_layered_omshree_scene(scene: Dict[str, Any], out_path: Path, res: Tu
     canvas.convert("RGB").save(out_path, quality=94)
 
 
-def _fetch_pexels_video(query: str, out_path: Path, res: Tuple[int, int], api_key: str) -> bool:
+def _fetch_pexels_video(query: str, out_path: Path, res: Tuple[int, int], api_key: str, shuffle_seed: int = 0) -> bool:
     """Download a moving HD stock video clip (.mp4) from Pexels Videos API."""
     import requests  # type: ignore
 
@@ -355,11 +355,14 @@ def _fetch_pexels_video(query: str, out_path: Path, res: Tuple[int, int], api_ke
         r = requests.get(
             "https://api.pexels.com/videos/search",
             headers={"Authorization": api_key},
-            params={"query": query, "per_page": 3, "orientation": orientation},
+            params={"query": query, "per_page": 10, "orientation": orientation},
             timeout=15,
         )
         r.raise_for_status()
         videos = r.json().get("videos") or []
+        if videos and shuffle_seed:
+            shift = shuffle_seed % len(videos)
+            videos = videos[shift:] + videos[:shift]
         for vid in videos:
             files = sorted(
                 [f for f in (vid.get("video_files") or []) if f.get("file_type") == "video/mp4" and f.get("link")],
@@ -462,11 +465,15 @@ def generate_visuals(
     offline_mode: bool = False,
     topic_hint: str = "",
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    shuffle_seed: int = 0,
 ) -> List[Path]:
     images_dir.mkdir(parents=True, exist_ok=True)
     res = VIDEO_FORMATS[format_key]["resolution"]
     paths: List[Path] = []
     library_picks = _pick_library_media(topic_hint, len(scenes))
+    if library_picks and shuffle_seed:
+        shift = shuffle_seed % len(library_picks)
+        library_picks = library_picks[shift:] + library_picks[:shift]
 
     # Fetch / reuse real moving HD stock video clips (.mp4) as primary visual layer
     # Skip Mixkit scraping if Pexels API key is configured (avoids redundant slow downloads)
@@ -475,12 +482,15 @@ def generate_visuals(
         from engine.stock_video_fetcher import STOCK_VIDEOS_DIR, ensure_stock_video_pack
 
         if not offline_mode and not cfg.pexels_api_key:
-            stock_clips = ensure_stock_video_pack(topic_hint, count=len(scenes))
+            stock_clips = ensure_stock_video_pack(topic_hint, count=len(scenes), shuffle_seed=shuffle_seed)
         else:
             for sv_dir in (STOCK_VIDEOS_DIR, ASSETS_DIR / "stock_videos"):
                 if sv_dir.exists():
                     found = sorted([p for p in sv_dir.glob("*.mp4") if p.stat().st_size > 80_000])
                     if found:
+                        if shuffle_seed:
+                            sh = shuffle_seed % len(found)
+                            found = found[sh:] + found[:sh]
                         stock_clips = [found[i % len(found)] for i in range(len(scenes))]
                         break
     except Exception:
@@ -505,7 +515,7 @@ def generate_visuals(
 
         # 1) Moving HD stock video clip via Pexels API if configured
         if not offline_mode and cfg.pexels_api_key:
-            if _fetch_pexels_video(query, out_mp4, res, cfg.pexels_api_key):
+            if _fetch_pexels_video(query, out_mp4, res, cfg.pexels_api_key, shuffle_seed=shuffle_seed + idx):
                 paths.append(out_mp4)
                 if progress_cb:
                     progress_cb(idx, len(scenes))
@@ -535,7 +545,7 @@ def generate_visuals(
                 continue
 
         # 4) Layered OM SHREE art fallback (only if library is empty)
-        _render_layered_omshree_scene(scene, out_png, res, seed=idx)
+        _render_layered_omshree_scene(scene, out_png, res, seed=idx + shuffle_seed)
         paths.append(out_png)
         if progress_cb:
             progress_cb(idx, len(scenes))
