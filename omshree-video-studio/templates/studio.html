@@ -767,27 +767,47 @@ function fmtEta(sec, status = "") {
 
 const _prevBusyMap = new Map();
 
-function playApprovalChime() {
+function playApprovalChime(spokenLabel = "") {
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    const ctx = new AC();
-    const notes = [528, 660, 792];
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = freq;
-      const t = ctx.currentTime + i * 0.16;
-      gain.gain.setValueAtTime(0.001, t);
-      gain.gain.exponentialRampToValueAtTime(0.22, t + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.7);
-    });
+    if (AC) {
+      const ctx = new AC();
+      const notes = [528, 660, 792];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        const t = ctx.currentTime + i * 0.14;
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.exponentialRampToValueAtTime(0.22, t + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.6);
+      });
+    }
+    if (spokenLabel && "speechSynthesis" in window) {
+      setTimeout(() => {
+        try {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(spokenLabel);
+          u.lang = "en-IN";
+          u.rate = 1.0;
+          window.speechSynthesis.speak(u);
+        } catch (_) {}
+      }, 480);
+    }
   } catch (_) {}
+}
+
+function _detectCompletedStepLabel(p) {
+  const prog = String(p.progress || "").toLowerCase();
+  if (prog.includes("audio complete") || prog.includes("part 1")) return "Step Two. Audio ready.";
+  if (prog.includes("visuals complete") || prog.includes("part 2")) return "Step Three. Visuals ready.";
+  if (p.status === "Needs Approval" || p.status === "Approved" || prog.includes("100%")) return "Done. Video ready.";
+  return "Step One. Script ready.";
 }
 
 async function loadAll(selectFirst = false) {
@@ -796,13 +816,14 @@ async function loadAll(selectFirst = false) {
   state.projects = d.projects || [];
   const qs = d.queue_stats || { active_count: 0, batch_eta_seconds: 0 };
 
-  // Detect any step completing (Processing/Queued -> Ready) and play gentle audio chime!
+  // Detect any step completing (Processing/Queued -> Ready) and play bell + spoken step announcement!
   for (const p of state.projects) {
     const wasBusy = _prevBusyMap.get(p.id) === true;
     const isNowBusy = (p.status === "Processing" || p.status === "Queued");
     if (wasBusy && !isNowBusy && p.status !== "Failed") {
-      playApprovalChime();
-      toast(`🔔 Step Complete (#${p.id}): ${p.progress || "Ready for your approval!"}`);
+      const spoken = _detectCompletedStepLabel(p);
+      playApprovalChime(spoken);
+      toast(`🔔 ${spoken} (#${p.id})`);
     }
     _prevBusyMap.set(p.id, isNowBusy);
   }
@@ -1091,6 +1112,7 @@ async function submitInitial(alsoRender) {
     await loadAll(false);
   } else {
     await loadAll(false);
+    playApprovalChime("Step One. Script ready.");
     openWizardModal(1);
   }
 }
