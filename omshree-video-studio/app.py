@@ -678,8 +678,13 @@ def api_upload_voice_sample():
     f.save(str(raw_p))
 
     ffmpeg = find_ffmpeg()
+    # Clean mic recording for crisp XTTS-v2 cloning: trim rumble (<80Hz), gentle vocal warmth & loudness leveling
     proc = subprocess.run(
-        [ffmpeg, "-y", "-i", str(raw_p), "-ar", "24000", "-ac", "1", str(out_wav)],
+        [
+            ffmpeg, "-y", "-i", str(raw_p),
+            "-af", "highpass=f=80,lowpass=f=11000,loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-ar", "24000", "-ac", "1", str(out_wav),
+        ],
         capture_output=True, text=True, encoding="utf-8", errors="ignore",
     )
     raw_p.unlink(missing_ok=True)

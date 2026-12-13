@@ -464,7 +464,8 @@
                       <option value="cloned">🎙️ Rahul Vats (Local PC)</option>
                       {% endif %}
                     </select>
-                    <label class="btn" style="padding:7px 9px;font-size:11.5px;margin:0;cursor:pointer;white-space:nowrap" title="Upload male/female voice sample (.wav/.mp3)">➕ Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadNewVoiceSample(this)" /></label>
+                    <label class="btn" style="padding:7px 9px;font-size:11.5px;margin:0;cursor:pointer;white-space:nowrap" title="Upload voice file (.wav/.mp3)">➕ File<input type="file" accept="audio/*" style="display:none" onchange="uploadNewVoiceSample(this)" /></label>
+                    <button type="button" class="btn" style="padding:7px 9px;font-size:11.5px;background:#FFF1F2;border-color:#FDA4AF;color:#9F1239;font-weight:700;white-space:nowrap" onclick="openVoiceRecorderModal()" title="Direct mic se 15-20s voice sample record karke clone karein">🔴 Record</button>
                   </div>
                 </div>
               </div>
@@ -654,6 +655,26 @@
   </div>
 
   <div class="toast" id="toast"></div>
+
+<div class="wiz-backdrop" id="voiceRecorderModal" style="z-index:115" onclick="if(event.target===this)closeVoiceRecorderModal()">
+  <div style="background:#FFF;border-radius:16px;padding:18px 20px;width:min(480px,94vw);box-shadow:0 24px 60px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b style="font-size:15px;color:#065F46">🎙️ Direct Voice Sample Recorder (Live Clone)</b>
+      <button onclick="closeVoiceRecorderModal()" style="border:none;background:#F1F5F9;border-radius:8px;padding:4px 10px;font-weight:800;cursor:pointer">✕</button>
+    </div>
+    <div style="font-size:12.5px;color:#334155;background:#F0FDF4;border:1px solid #86EFAC;border-radius:10px;padding:10px;line-height:1.5">
+      <b>15–20 second natural smile &amp; energy ke saath yeh line padhein:</b><br/>
+      “नमस्कार! क्या आपने कभी सोचा है कि हमारी सनातन परंपरा की हर पवित्र वस्तु के पीछे एक गहरा शांत विज्ञान छिपा है? आज हम बिना किसी दिखावे के, इसका असली और प्रामाणिक सत्य समझेंगे।”
+    </div>
+    <input id="recVoiceName" placeholder="Voice ka naam likhein (jaise: Ananya Warm, Pandit Ramesh)" style="margin:0" />
+    <div id="recTimerLabel" style="text-align:center;font-size:14px;font-weight:800;color:#475569">Ready to record (00:00)</div>
+    <audio id="recPreviewAudio" controls style="display:none;width:100%;height:36px"></audio>
+    <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+      <button type="button" class="btn btn-rose" id="btnRecToggle" onclick="toggleVoiceSampleRec()">🔴 Start Recording</button>
+      <button type="button" class="btn btn-emerald" id="btnRecSave" onclick="saveRecordedVoiceSample()" disabled>💾 Save &amp; Use for Cloning</button>
+    </div>
+  </div>
+</div>
 
 <div class="wiz-backdrop" id="visualLightbox" style="z-index:110" onclick="if(event.target===this)closeVisualLightbox()">
   <div style="background:#0F172A;border-radius:16px;padding:14px;max-width:92vw;max-height:90vh;display:flex;flex-direction:column;gap:10px;box-shadow:0 24px 64px rgba(0,0,0,.55)">
@@ -1677,6 +1698,104 @@ async function uploadNewVoiceSample(inputEl) {
   toast(`🎙️ Voice sample '${name}' add ho gaya! Ab kisi bhi video me select kar sakte hain.`);
 }
 
+// Direct Browser Mic Voice Sample Recorder -> XTTS-v2 Clone Library
+let _vRecStream = null;
+let _vMediaRec = null;
+let _vRecChunks = [];
+let _vRecBlob = null;
+let _vRecTimer = null;
+let _vRecSec = 0;
+
+function openVoiceRecorderModal() {
+  _vRecBlob = null;
+  _vRecSec = 0;
+  document.getElementById("recVoiceName").value = "";
+  document.getElementById("recTimerLabel").textContent = "Ready to record (00:00)";
+  const prev = document.getElementById("recPreviewAudio");
+  if (prev) { prev.style.display = "none"; prev.src = ""; }
+  const btn = document.getElementById("btnRecToggle");
+  if (btn) btn.textContent = "🔴 Start Recording";
+  const sbtn = document.getElementById("btnRecSave");
+  if (sbtn) sbtn.disabled = true;
+  document.getElementById("voiceRecorderModal").style.display = "flex";
+}
+
+function closeVoiceRecorderModal() {
+  if (_vMediaRec && _vMediaRec.state === "recording") {
+    try { _vMediaRec.stop(); } catch (_) {}
+  }
+  if (_vRecStream) { _vRecStream.getTracks().forEach(t => t.stop()); _vRecStream = null; }
+  if (_vRecTimer) { clearInterval(_vRecTimer); _vRecTimer = null; }
+  document.getElementById("voiceRecorderModal").style.display = "none";
+}
+
+async function toggleVoiceSampleRec() {
+  const btn = document.getElementById("btnRecToggle");
+  const lbl = document.getElementById("recTimerLabel");
+  if (_vMediaRec && _vMediaRec.state === "recording") {
+    _vMediaRec.stop();
+    if (_vRecTimer) { clearInterval(_vRecTimer); _vRecTimer = null; }
+    if (btn) btn.textContent = "🔴 Re-Record";
+    return;
+  }
+  try {
+    _vRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    _vRecChunks = [];
+    _vRecBlob = null;
+    _vRecSec = 0;
+    const mr = new MediaRecorder(_vRecStream);
+    mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) _vRecChunks.push(e.data); };
+    mr.onstop = () => {
+      _vRecBlob = new Blob(_vRecChunks, { type: mr.mimeType || "audio/webm" });
+      const prev = document.getElementById("recPreviewAudio");
+      if (prev) { prev.src = URL.createObjectURL(_vRecBlob); prev.style.display = "block"; }
+      const sbtn = document.getElementById("btnRecSave");
+      if (sbtn) sbtn.disabled = false;
+      if (_vRecStream) { _vRecStream.getTracks().forEach(t => t.stop()); _vRecStream = null; }
+      if (lbl) lbl.textContent = `✅ Recorded ${_vRecSec}s — Sun kar Save dabaiye!`;
+    };
+    mr.start();
+    _vMediaRec = mr;
+    if (btn) btn.textContent = "⏹️ Stop Recording";
+    if (lbl) lbl.textContent = "🔴 Recording... 00:00";
+    _vRecTimer = setInterval(() => {
+      _vRecSec += 1;
+      const mm = String(Math.floor(_vRecSec / 60)).padStart(2, "0");
+      const ss = String(_vRecSec % 60).padStart(2, "0");
+      if (lbl) lbl.textContent = `🔴 Recording... ${mm}:${ss}`;
+    }, 1000);
+  } catch (e) {
+    toast("🎤 Mic access allow karein: " + e.message);
+  }
+}
+
+async function saveRecordedVoiceSample() {
+  if (!_vRecBlob) return toast("Pehle voice record karein!");
+  const name = (document.getElementById("recVoiceName")?.value || "").trim() || `Voice_${Date.now().toString().slice(-4)}`;
+  const sbtn = document.getElementById("btnRecSave");
+  if (sbtn) { sbtn.disabled = true; sbtn.textContent = "⏳ Saving & Cleaning Audio..."; }
+  try {
+    const fd = new FormData();
+    fd.append("file", _vRecBlob, `${name}.webm`);
+    fd.append("name", name);
+    const r = await fetch("/api/voices/upload", { method: "POST", body: fd });
+    const d = await r.json();
+    if (!r.ok) return toast(d.error || "Save failed");
+    await loadVoiceSamples();
+    const sel = document.getElementById("inVoiceMode");
+    if (sel && d.voice_key) sel.value = d.voice_key;
+    closeVoiceRecorderModal();
+    toast(`🎙️ '${name}' save ho gaya — ab XTTS-v2 cloning ke liye ready hai!`);
+    if (document.getElementById("wizardModal")?.style.display === "flex") {
+      await renderWizardStep();
+      const ws = document.getElementById("wizVoiceSel");
+      if (ws && d.voice_key) ws.value = d.voice_key;
+    }
+  } finally {
+    if (sbtn) { sbtn.disabled = false; sbtn.textContent = "💾 Save & Use for Cloning"; }
+  }
+}
+
 async function renderWizardStep() {
   if (!state.selectedId) return;
   const r = await fetch(`/api/projects/${state.selectedId}/part-media`);
@@ -1741,7 +1860,8 @@ async function renderWizardStep() {
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1">
           <b style="font-size:12.5px;color:#065F46">🎙️ Voice:</b>
           <select id="wizVoiceSel" style="width:auto;min-width:210px;padding:6px 10px;font-size:12.5px;border-radius:8px;border:1px solid #86EFAC;background:#FFF" ${isBusy ? "disabled" : ""}>${voiceOpts}</select>
-          <label class="btn" style="padding:5px 9px;font-size:11.5px;margin:0;cursor:pointer" title="Upload new male/female voice sample">➕ Add Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadNewVoiceSample(this).then(() => renderWizardStep())" /></label>
+          <label class="btn" style="padding:5px 9px;font-size:11.5px;margin:0;cursor:pointer" title="Upload new male/female voice sample">➕ File<input type="file" accept="audio/*" style="display:none" onchange="uploadNewVoiceSample(this).then(() => renderWizardStep())" /></label>
+          <button type="button" class="btn" style="padding:5px 9px;font-size:11.5px;background:#FFF1F2;border-color:#FDA4AF;color:#9F1239;font-weight:700" onclick="openVoiceRecorderModal()">🔴 Record Voice</button>
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-primary" onclick="runPart1Audio(false)" ${isBusy ? "disabled" : ""}>🎙️ Generate Audio</button>
