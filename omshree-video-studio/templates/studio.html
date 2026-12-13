@@ -542,13 +542,13 @@
                 <span id="gateSummaryBadge" class="status-tag st-warn">0/3 Gates</span>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                <select id="gateStepDropdown" style="width:auto;padding:7px 12px;font-size:12.5px;border-radius:8px;border:1px solid var(--border);background:#FFF">
+                <select id="gateStepDropdown" onchange="openWizardModal(Number(this.value))" style="width:auto;padding:7px 12px;font-size:12.5px;border-radius:8px;border:1px solid var(--border);background:#FFF;cursor:pointer">
                   <option value="1" id="optG1">1️⃣ Gate 1 · Script Review</option>
                   <option value="2" id="optG2">2️⃣ Gate 2 · Audio &amp; Voice</option>
                   <option value="3" id="optG3">3️⃣ Gate 3 · Scene Visuals</option>
                   <option value="4" id="optG4">4️⃣ Compile Video (480p / 720p / 1080p)</option>
                 </select>
-                <button class="btn btn-primary" style="padding:7px 14px;font-size:12.5px" onclick="openWizardModal(Number(document.getElementById('gateStepDropdown').value))">🚀 Open Step</button>
+                <button class="btn btn-primary" style="padding:7px 14px;font-size:12.5px" onclick="openWizardModal(Number(document.getElementById('gateStepDropdown').value))">🚀 Open</button>
               </div>
             </div>
           </div>
@@ -1455,7 +1455,10 @@ async function runPart1Audio(force = false) {
   const btn = document.getElementById("btnPart1Audio");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Starting Audio..."; }
   try {
-    const voice_mode = document.getElementById("inVoiceMode") ? document.getElementById("inVoiceMode").value : undefined;
+    const wizSel = document.getElementById("wizVoiceSel");
+    const mainSel = document.getElementById("inVoiceMode");
+    const voice_mode = (wizSel && wizSel.value) ? wizSel.value : (mainSel ? mainSel.value : "cloned");
+    if (mainSel && wizSel && wizSel.value) mainSel.value = wizSel.value;
     const r = await fetch(`/api/projects/${state.selectedId}/part1/audio`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -1634,21 +1637,25 @@ async function cancelActiveExport(pid) {
   if (document.getElementById("wizardModal")?.style.display === "flex") renderWizardStep();
 }
 
+let _cachedVoices = [];
+
 async function loadVoiceSamples() {
   try {
     const r = await fetch("/api/voices");
     if (!r.ok) return;
     const d = await r.json();
+    _cachedVoices = d.voices || [];
     const sel = document.getElementById("inVoiceMode");
     if (!sel) return;
     const cur = sel.value;
     const opts = [];
-    for (const v of (d.voices || [])) {
+    for (const v of _cachedVoices) {
       opts.push(`<option value="${esc(v.key)}">${esc(v.label)}</option>`);
     }
-    opts.push(`<option value="fast">⚡ Fast Neural Voice</option>`);
+    opts.push(`<option value="fast">⚡ Fast Neural Voice (AI)</option>`);
     sel.innerHTML = opts.join("");
     if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+    else if (_cachedVoices.length) sel.value = _cachedVoices[0].key;
   } catch (_) {}
 }
 
@@ -1725,13 +1732,20 @@ async function renderWizardStep() {
       <span style="font-size:12px;color:#475569">${g1 ? "✅ Script Approved" : "Step 1 of 4 · Script approve hone par Audio unlock hoga"}</span>
       <button class="btn btn-emerald" onclick="wizApproveScriptAndNext()">✅ Approve Script &amp; Next (Audio) →</button>`;
   } else if (_wizStep === 2) {
-    // STEP 2: AUDIO GENERATION + LIVE PROGRESS BAR + LISTEN / UPLOAD
+    // STEP 2: VOICE SELECTOR + AUDIO GENERATION + LIVE PROGRESS BAR + LISTEN / UPLOAD
+    const activeVm = (p.voice_mode && p.voice_mode !== "fast") ? p.voice_mode : (_cachedVoices.length ? _cachedVoices[0].key : (p.voice_mode || "cloned"));
+    const voiceOpts = _cachedVoices.map(v => `<option value="${esc(v.key)}" ${activeVm === v.key ? "selected" : ""}>${esc(v.label)}</option>`).join("")
+      + `<option value="fast" ${activeVm === "fast" ? "selected" : ""}>⚡ Fast Neural Voice (AI)</option>`;
     body.innerHTML = _wizProgressHtml(p) + (!g1 ? `<div style="padding:18px;text-align:center;color:#991B1B;font-weight:700">🔒 Pehle Step 1 (Script) Approve karein!</div>` : `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        <span style="font-size:13px;color:#475569">Har scene ka audio sun kar verify karein (ya apni recorded voice upload karein).</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:10px;background:#F0FDF4;border:1px solid #86EFAC;border-radius:10px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1">
+          <b style="font-size:12.5px;color:#065F46">🎙️ Voice:</b>
+          <select id="wizVoiceSel" style="width:auto;min-width:210px;padding:6px 10px;font-size:12.5px;border-radius:8px;border:1px solid #86EFAC;background:#FFF" ${isBusy ? "disabled" : ""}>${voiceOpts}</select>
+          <label class="btn" style="padding:5px 9px;font-size:11.5px;margin:0;cursor:pointer" title="Upload new male/female voice sample">➕ Add Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadNewVoiceSample(this).then(() => renderWizardStep())" /></label>
+        </div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-primary" onclick="runPart1Audio(false)" ${isBusy ? "disabled" : ""}>🎙️ Generate Audio</button>
-          <button class="btn" onclick="runPart1Audio(true)" ${isBusy ? "disabled" : ""}>↻ Regenerate All</button>
+          <button class="btn" onclick="runPart1Audio(true)" ${isBusy ? "disabled" : ""}>↻ Regenerate</button>
         </div>
       </div>
       ${audioScenes.length ? `<div style="display:flex;flex-direction:column;gap:8px">${audioScenes.map(it => `
