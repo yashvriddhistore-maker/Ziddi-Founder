@@ -534,64 +534,21 @@
             </div>
           </div>
 
-          <!-- 3-GATE HUMAN-APPROVED PRODUCTION WORKFLOW -->
+          <!-- COMPACT 4-STEP GATE LAUNCHER (Opens Clean Pop-up Wizard) -->
           <div style="margin-top:12px;padding:12px;border:1.5px solid #CBD5E1;border-radius:12px;background:#F8FAFC">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-              <b style="font-size:13.5px;color:#0F172A">🚦 Step-by-Step Approval Gates (480p First → 720p / 1080p Final)</b>
-              <div style="display:flex;align-items:center;gap:8px">
-                <span id="gateSummaryBadge" style="font-size:11.5px;font-weight:700;color:#475569">Gate 1 Pending</span>
-                <button class="btn btn-primary" style="padding:5px 12px;font-size:12px" onclick="openWizardModal()">🚀 Open Pop-up Wizard</button>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <b style="font-size:13px;color:#0F172A">🚦 Workflow Step:</b>
+                <span id="gateSummaryBadge" class="status-tag st-warn">0/3 Gates</span>
               </div>
-            </div>
-
-            <!-- GATE 1: SCRIPT -->
-            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                <div><b style="font-size:12.5px">1️⃣ Gate 1 · Script Review</b> <span id="g1Status" class="status-tag st-warn">Pending</span></div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button class="btn" style="padding:5px 10px;font-size:12px" onclick="toggleGate1Script()">📝 Review / Edit Script</button>
-                  <button class="btn btn-emerald" id="btnApproveGate1" style="padding:5px 10px;font-size:12px" onclick="approveGate('script', true)">✅ Approve Script</button>
-                </div>
-              </div>
-              <div id="gate1ScriptBox" style="display:none;margin-top:8px;flex-direction:column;gap:8px"></div>
-            </div>
-
-            <!-- GATE 2: AUDIO -->
-            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                <div><b style="font-size:12.5px">2️⃣ Gate 2 · Audio &amp; Voice</b> <span id="g2Status" class="status-tag st-warn">🔒 Locked</span></div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button class="btn" id="btnPart1Audio" style="padding:5px 10px;font-size:12px" onclick="runPart1Audio(false)" disabled>🎙️ Generate &amp; Listen Audio</button>
-                  <button class="btn btn-emerald" id="btnApproveGate2" style="padding:5px 10px;font-size:12px" onclick="approveGate('audio', true)" disabled>✅ Approve Audio</button>
-                </div>
-              </div>
-              <div id="part1AudioGrid" style="display:none;margin-top:8px;flex-direction:column;gap:8px"></div>
-            </div>
-
-            <!-- GATE 3: VISUALS -->
-            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                <div><b style="font-size:12.5px">3️⃣ Gate 3 · Scene Visuals</b> <span id="g3Status" class="status-tag st-warn">🔒 Locked</span></div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button class="btn" id="btnPart2Visuals" style="padding:5px 10px;font-size:12px" onclick="runPart2Visuals(false)" disabled>🖼️ Preview Scene Visuals</button>
-                  <button class="btn btn-emerald" id="btnApproveGate3" style="padding:5px 10px;font-size:12px" onclick="approveGate('visuals', true)" disabled>✅ Approve Visuals</button>
-                </div>
-              </div>
-              <div id="part2VisualGrid" style="display:none;margin-top:8px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px"></div>
-            </div>
-
-            <!-- STEP 4: COMPILE 480P FIRST -> 720P / 1080P MASTER -->
-            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                <div><b style="font-size:12.5px">4️⃣ Compile Video</b> <span id="g4Status" class="status-tag st-warn">🔒 Locked</span></div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <select id="compileQualitySel" style="width:auto;padding:6px 10px;font-size:12px;border-radius:8px;border:1px solid var(--border)" disabled>
-                    <option value="preview" selected>480p Fast Preview</option>
-                    <option value="hd720">720p HD Master</option>
-                    <option value="hd1080">1080p Full HD Master</option>
-                  </select>
-                  <button class="btn btn-primary" id="btnPart3Assemble" style="padding:6px 14px;font-size:12px" onclick="runPart3Assemble(document.getElementById('compileQualitySel').value)" disabled>🎬 Compile / Export</button>
-                </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <select id="gateStepDropdown" style="width:auto;padding:7px 12px;font-size:12.5px;border-radius:8px;border:1px solid var(--border);background:#FFF">
+                  <option value="1" id="optG1">1️⃣ Gate 1 · Script Review</option>
+                  <option value="2" id="optG2">2️⃣ Gate 2 · Audio &amp; Voice</option>
+                  <option value="3" id="optG3">3️⃣ Gate 3 · Scene Visuals</option>
+                  <option value="4" id="optG4">4️⃣ Compile Video (480p / 720p / 1080p)</option>
+                </select>
+                <button class="btn btn-primary" style="padding:7px 14px;font-size:12.5px" onclick="openWizardModal(Number(document.getElementById('gateStepDropdown').value))">🚀 Open Step</button>
               </div>
             </div>
           </div>
@@ -1425,38 +1382,26 @@ function syncGateUI(p) {
   const g1 = Boolean(Number(p.script_approved || 0));
   const g2 = Boolean(Number(p.audio_approved || 0));
   const g3 = Boolean(Number(p.visuals_approved || 0));
-  const has480 = Boolean(p.video_path);
-
-  const setTag = (id, ok, txt) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.className = "status-tag " + (ok ? "st-ok" : "st-warn");
-    el.textContent = txt;
-  };
-
-  setTag("g1Status", g1, g1 ? "✅ Approved" : "⏳ Review & Approve");
-  setTag("g2Status", g2, g2 ? "✅ Approved" : (g1 ? "⏳ Listen & Approve" : "🔒 Locked (Approve Script First)"));
-  setTag("g3Status", g3, g3 ? "✅ Approved" : (g2 ? "⏳ Check & Approve" : "🔒 Locked (Approve Audio First)"));
-  setTag("g4Status", g3, g3 ? (has480 ? "✅ 480p Ready · Export HD" : "🟢 Ready for 480p Compile") : "🔒 Locked (Approve Visuals First)");
+  const hasVid = Boolean(p.video_path);
 
   const sum = document.getElementById("gateSummaryBadge");
   if (sum) {
+    sum.className = "status-tag " + (g3 ? "st-ok" : "st-warn");
     sum.textContent = g3 ? "✅ All 3 Gates Approved" : (g2 ? "2/3 Gates Approved" : (g1 ? "1/3 Gates Approved" : "0/3 Gates Approved"));
   }
+  const o1 = document.getElementById("optG1");
+  const o2 = document.getElementById("optG2");
+  const o3 = document.getElementById("optG3");
+  const o4 = document.getElementById("optG4");
+  if (o1) o1.textContent = g1 ? "1️⃣ Gate 1 · Script ✅" : "1️⃣ Gate 1 · Script (Pending)";
+  if (o2) o2.textContent = g2 ? "2️⃣ Gate 2 · Audio ✅" : (g1 ? "2️⃣ Gate 2 · Audio (Ready)" : "2️⃣ Gate 2 · Audio 🔒");
+  if (o3) o3.textContent = g3 ? "3️⃣ Gate 3 · Visuals ✅" : (g2 ? "3️⃣ Gate 3 · Visuals (Ready)" : "3️⃣ Gate 3 · Visuals 🔒");
+  if (o4) o4.textContent = hasVid ? "4️⃣ Compile Video (480p/HD) ✅" : (g3 ? "4️⃣ Compile Video (Ready)" : "4️⃣ Compile Video 🔒");
 
-  const bA = document.getElementById("btnPart1Audio");
-  const bG2 = document.getElementById("btnApproveGate2");
-  const bV = document.getElementById("btnPart2Visuals");
-  const bG3 = document.getElementById("btnApproveGate3");
-  const bC = document.getElementById("btnPart3Assemble");
-  const qSel = document.getElementById("compileQualitySel");
-
-  if (bA) bA.disabled = !g1;
-  if (bG2) bG2.disabled = !g1;
-  if (bV) bV.disabled = !g2;
-  if (bG3) bG3.disabled = !g2;
-  if (bC) bC.disabled = !g3;
-  if (qSel) qSel.disabled = !g3;
+  const dd = document.getElementById("gateStepDropdown");
+  if (dd && document.activeElement !== dd) {
+    dd.value = !g1 ? "1" : (!g2 ? "2" : (!g3 ? "3" : "4"));
+  }
 }
 
 function toggleGate1Script() {
