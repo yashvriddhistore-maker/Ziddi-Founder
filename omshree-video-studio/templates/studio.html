@@ -284,6 +284,8 @@
     <button class="nav-btn" onclick="exportQueue()">⬇️ Export Queue JSON</button>
     <button class="nav-btn" onclick="document.getElementById('importJsonInput').click()">⬆️ Import Queue JSON</button>
     <input type="file" id="importJsonInput" accept=".json" style="display:none" onchange="importQueueFile(event)" />
+    <button class="nav-btn" onclick="runStorageCleanup('unapproved')" style="margin-top:6px;background:rgba(225,29,72,.28);border:1px solid #FDA4AF;color:#FFF;font-weight:700">🧹 Delete Old / Draft Videos</button>
+    <button class="nav-btn" onclick="runStorageCleanup('all')" style="background:rgba(159,18,57,.38);border:1px solid #FB7185;color:#FFE4E6;font-weight:700">🗑️ Delete ALL &amp; Free Disk</button>
 
     <div class="nav-section">Video Queue</div>
     <div class="sidebar-queue" id="sidebarQueue">
