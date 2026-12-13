@@ -794,6 +794,9 @@ async function loadAll(selectFirst = false) {
       const spoken = _detectCompletedStepLabel(p);
       playApprovalChime(spoken);
       toast(`🔔 ${spoken} (#${p.id})`);
+      if (p.id === state.selectedId && document.getElementById("wizardModal")?.style.display === "flex") {
+        renderWizardStep();
+      }
     }
     _prevBusyMap.set(p.id, isNowBusy);
   }
