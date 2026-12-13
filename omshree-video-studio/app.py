@@ -41,7 +41,27 @@ from engine.proofreader import run_proofread
 from engine.topic_researcher import research_topic_and_landing_page
 
 app = Flask(__name__, template_folder=str(Path(__file__).resolve().parent / "templates"))
-app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+
+
+def _persistent_secret_key() -> str:
+    env_key = os.getenv("SECRET_KEY", "").strip()
+    if env_key:
+        return env_key
+    key_file = AppConfig.from_env().storage_dir / ".secret_key"
+    try:
+        if key_file.exists():
+            saved = key_file.read_text(encoding="utf-8").strip()
+            if len(saved) >= 32:
+                return saved
+        fresh = secrets.token_hex(32)
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        key_file.write_text(fresh, encoding="utf-8")
+        return fresh
+    except Exception:
+        return secrets.token_hex(32)
+
+
+app.secret_key = _persistent_secret_key()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", TEMPLATES_AUTO_RELOAD=True)
 db.init_db()
 
@@ -52,8 +72,10 @@ def _auth_enabled() -> bool:
 
 @app.before_request
 def _require_login():
-    """Block all public access whenever STUDIO_PASSWORD is set in the environment."""
+    """Block public cloud access whenever STUDIO_PASSWORD is set, while keeping Local PC (127.0.0.1) friction-free."""
     if not _auth_enabled():
+        return None
+    if request.remote_addr in ("127.0.0.1", "::1") and request.host.startswith(("127.0.0.1", "localhost")):
         return None
     if request.path in ("/login", "/logout", "/api/health", "/static-logo"):
         return None
