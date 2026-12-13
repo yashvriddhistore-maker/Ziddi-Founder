@@ -57,6 +57,9 @@ PROJECT_COLUMNS: Dict[str, str] = {
     "thumb_path": "TEXT DEFAULT ''",
     "metadata_text": "TEXT DEFAULT ''",
     # Proofreading & Approval Gate
+    "script_approved": "INTEGER DEFAULT 0",
+    "audio_approved": "INTEGER DEFAULT 0",
+    "visuals_approved": "INTEGER DEFAULT 0",
     "proof_report_json": "TEXT DEFAULT ''",
     "proof_notes": "TEXT DEFAULT ''",
     "approval_decision": "TEXT DEFAULT ''",  # '' | OK | REJECT

@@ -490,19 +490,60 @@
             </div>
           </div>
 
-          <!-- 3-PART QUALITY-FIRST WORKFLOW PANEL -->
+          <!-- 3-GATE HUMAN-APPROVED PRODUCTION WORKFLOW -->
           <div style="margin-top:12px;padding:12px;border:1.5px solid #CBD5E1;border-radius:12px;background:#F8FAFC">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <b style="font-size:13.5px;color:#0F172A">🎯 3-Part Quality Flow (Zero Compromise)</b>
-              <span style="font-size:11.5px;color:#475569">Pehle Audio lock karein → Phir har Scene ka Visual check/replace karein → Phir Final Video banayein</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <b style="font-size:13.5px;color:#0F172A">🚦 Step-by-Step Approval Gates (480p First → 720p / 1080p Final)</b>
+              <span id="gateSummaryBadge" style="font-size:11.5px;font-weight:700;color:#475569">Gate 1 Pending</span>
             </div>
-            <div class="row" style="margin-top:0">
-              <button class="btn" id="btnPart1Audio" onclick="runPart1Audio(false)">1️⃣ Part 1: Preview Audio</button>
-              <button class="btn" id="btnPart2Visuals" onclick="runPart2Visuals(false)">2️⃣ Part 2: Preview Scene Visuals</button>
-              <button class="btn btn-primary" id="btnPart3Assemble" onclick="runPart3Assemble('preview')">3️⃣ Part 3: Assemble Video</button>
+
+            <!-- GATE 1: SCRIPT -->
+            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div><b style="font-size:12.5px">1️⃣ Gate 1 · Script Review</b> <span id="g1Status" class="status-tag st-warn">Pending</span></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn" style="padding:5px 10px;font-size:12px" onclick="toggleGate1Script()">📝 Review / Edit Script</button>
+                  <button class="btn btn-emerald" id="btnApproveGate1" style="padding:5px 10px;font-size:12px" onclick="approveGate('script', true)">✅ Approve Script</button>
+                </div>
+              </div>
+              <div id="gate1ScriptBox" style="display:none;margin-top:8px;flex-direction:column;gap:8px"></div>
             </div>
-            <div id="part1AudioGrid" style="display:none;margin-top:10px;display:none;flex-direction:column;gap:8px"></div>
-            <div id="part2VisualGrid" style="display:none;margin-top:10px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px"></div>
+
+            <!-- GATE 2: AUDIO -->
+            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div><b style="font-size:12.5px">2️⃣ Gate 2 · Audio &amp; Voice</b> <span id="g2Status" class="status-tag st-warn">🔒 Locked</span></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn" id="btnPart1Audio" style="padding:5px 10px;font-size:12px" onclick="runPart1Audio(false)" disabled>🎙️ Generate &amp; Listen Audio</button>
+                  <button class="btn btn-emerald" id="btnApproveGate2" style="padding:5px 10px;font-size:12px" onclick="approveGate('audio', true)" disabled>✅ Approve Audio</button>
+                </div>
+              </div>
+              <div id="part1AudioGrid" style="display:none;margin-top:8px;flex-direction:column;gap:8px"></div>
+            </div>
+
+            <!-- GATE 3: VISUALS -->
+            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div><b style="font-size:12.5px">3️⃣ Gate 3 · Scene Visuals</b> <span id="g3Status" class="status-tag st-warn">🔒 Locked</span></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn" id="btnPart2Visuals" style="padding:5px 10px;font-size:12px" onclick="runPart2Visuals(false)" disabled>🖼️ Preview Scene Visuals</button>
+                  <button class="btn btn-emerald" id="btnApproveGate3" style="padding:5px 10px;font-size:12px" onclick="approveGate('visuals', true)" disabled>✅ Approve Visuals</button>
+                </div>
+              </div>
+              <div id="part2VisualGrid" style="display:none;margin-top:8px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px"></div>
+            </div>
+
+            <!-- STEP 4: COMPILE 480P FIRST -> 720P / 1080P MASTER -->
+            <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div><b style="font-size:12.5px">4️⃣ Compile Video</b> <span id="g4Status" class="status-tag st-warn">🔒 Locked</span></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn btn-primary" id="btnPart3Assemble" style="padding:6px 12px;font-size:12px" onclick="runPart3Assemble('preview')" disabled>🎬 Compile 480p Fast Preview</button>
+                  <button class="btn" id="btnExport720" style="padding:6px 10px;font-size:12px" onclick="runPart3Assemble('hd720')" disabled>✨ Export 720p HD</button>
+                  <button class="btn btn-emerald" id="btnExport1080" style="padding:6px 10px;font-size:12px" onclick="runPart3Assemble('hd1080')" disabled>🏆 Export 1080p Full HD</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div id="finalControls" style="display:none">
@@ -806,6 +847,7 @@ function renderSelected() {
   const revBadge = Number(p.revision_count || 0) > 0 ? ` · 🔄 Rev #${p.revision_count}` : "";
   const scoreTxt = rep && rep.counts ? `Proofread: ${rep.counts.pass} PASS · ${rep.counts.warn} WARN · ${rep.counts.fail} FAIL` : (p.progress || "Ready to render");
   document.getElementById("finalSub").textContent = `${p.format_key.toUpperCase()} · ${qBadge} · ${vBadge}${revBadge} · ${scoreTxt}`;
+  syncGateUI(p);
   loadKaizen(p.id);
 
   if (p.video_path) {
@@ -1224,6 +1266,89 @@ function speakShreeReply(text) {
   } catch (_) {}
 }
 
+function syncGateUI(p) {
+  const g1 = Boolean(Number(p.script_approved || 0));
+  const g2 = Boolean(Number(p.audio_approved || 0));
+  const g3 = Boolean(Number(p.visuals_approved || 0));
+  const has480 = Boolean(p.video_path);
+
+  const setTag = (id, ok, txt) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = "status-tag " + (ok ? "st-ok" : "st-warn");
+    el.textContent = txt;
+  };
+
+  setTag("g1Status", g1, g1 ? "✅ Approved" : "⏳ Review & Approve");
+  setTag("g2Status", g2, g2 ? "✅ Approved" : (g1 ? "⏳ Listen & Approve" : "🔒 Locked (Approve Script First)"));
+  setTag("g3Status", g3, g3 ? "✅ Approved" : (g2 ? "⏳ Check & Approve" : "🔒 Locked (Approve Audio First)"));
+  setTag("g4Status", g3, g3 ? (has480 ? "✅ 480p Ready · Export HD" : "🟢 Ready for 480p Compile") : "🔒 Locked (Approve Visuals First)");
+
+  const sum = document.getElementById("gateSummaryBadge");
+  if (sum) {
+    sum.textContent = g3 ? "✅ All 3 Gates Approved" : (g2 ? "2/3 Gates Approved" : (g1 ? "1/3 Gates Approved" : "0/3 Gates Approved"));
+  }
+
+  const bA = document.getElementById("btnPart1Audio");
+  const bG2 = document.getElementById("btnApproveGate2");
+  const bV = document.getElementById("btnPart2Visuals");
+  const bG3 = document.getElementById("btnApproveGate3");
+  const bC = document.getElementById("btnPart3Assemble");
+  const b720 = document.getElementById("btnExport720");
+  const b1080 = document.getElementById("btnExport1080");
+
+  if (bA) bA.disabled = !g1;
+  if (bG2) bG2.disabled = !g1;
+  if (bV) bV.disabled = !g2;
+  if (bG3) bG3.disabled = !g2;
+  if (bC) bC.disabled = !g3;
+  if (b720) b720.disabled = !(g3 && has480);
+  if (b1080) b1080.disabled = !(g3 && has480);
+}
+
+function toggleGate1Script() {
+  const p = state.projects.find(x => x.id === state.selectedId);
+  const box = document.getElementById("gate1ScriptBox");
+  if (!p || !box) return;
+  if (box.style.display === "flex") {
+    box.style.display = "none";
+    return;
+  }
+  const scenes = (p.storyboard_json && p.storyboard_json.scenes) ? p.storyboard_json.scenes : [];
+  if (!scenes.length) {
+    box.innerHTML = `<div style="font-size:12px;color:var(--muted)">Script not planned yet.</div>`;
+  } else {
+    box.innerHTML = scenes.map((sc, idx) => `
+      <div style="border:1px solid var(--border);border-radius:8px;padding:8px;background:#F8FAFC">
+        <div style="font-size:11.5px;font-weight:700;color:#0F172A;margin-bottom:4px">Scene ${sc.id || idx + 1} · ${esc(sc.chapter_title || "")}</div>
+        <textarea class="g1-narr" data-sid="${sc.id || idx + 1}" style="min-height:52px;margin:0;font-size:12.5px">${esc(sc.narration || "")}</textarea>
+      </div>
+    `).join("");
+  }
+  box.style.display = "flex";
+}
+
+async function approveGate(gate, approved = true) {
+  if (!state.selectedId) return toast("Pehle koi project select karein!");
+  const payload = { gate, approved };
+  if (gate === "script") {
+    const edits = [];
+    document.querySelectorAll(".g1-narr").forEach(el => {
+      edits.push({ id: Number(el.dataset.sid), narration: el.value });
+    });
+    if (edits.length) payload.scenes = edits;
+  }
+  const r = await fetch(`/api/projects/${state.selectedId}/gates`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Gate update failed");
+  toast(`✅ Gate (${gate.toUpperCase()}) approved!`);
+  await loadAll(false);
+}
+
 async function runPart1Audio(force = false) {
   if (!state.selectedId) return toast("Pehle koi video project select ya create karein!");
   const btn = document.getElementById("btnPart1Audio");
@@ -1316,8 +1441,10 @@ async function runPart3Assemble(quality = "preview") {
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({ quality }),
   });
-  if (!r.ok) return toast("Part 3 assembly failed");
-  toast("🎬 Part 3: Final Video Assembly queued with your locked Audio & Visuals!");
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(d.error || "Compile failed");
+  const ql = quality === "hd1080" ? "1080p Full HD" : (quality === "hd720" ? "720p HD" : "480p Fast Preview");
+  toast(`🎬 ${ql} compile queued!`);
   await loadAll(false);
 }
 

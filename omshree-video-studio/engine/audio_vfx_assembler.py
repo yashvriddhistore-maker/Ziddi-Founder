@@ -211,28 +211,28 @@ def assemble_video_and_thumbnail(
     base_res = VIDEO_FORMATS[format_key]["resolution"]
     is_vert = base_res[1] > base_res[0]
 
-    if quality == "preview" and low_ram:
-        # Render Free 512MB RAM cloud-safe fast preview
+    if quality == "preview":
+        # Always fast, low-load 480p preview until final human approval!
         res = (480, 854) if is_vert else (854, 480)
-        fps = 4
-        xfade = 0.0
+        fps = 6 if low_ram else 18
+        xfade = 0.0 if low_ram else 0.35
         preset = "ultrafast"
-        crf = "28"
-        a_br = "96k"
-        use_concat_demuxer = True
-        use_vfx = False
-        threads = ["-threads", "2"]
-    elif quality == "preview":
-        # Local PC preview: smooth 720p 24fps real VFX (Ken Burns pan/tilt/zoom + crossfades)
+        crf = "28" if low_ram else "25"
+        a_br = "96k" if low_ram else "128k"
+        use_concat_demuxer = True if low_ram else False
+        use_vfx = False if low_ram else True
+        threads = ["-threads", "2"] if low_ram else []
+    elif quality == "hd720":
+        # Balanced 720p HD master (smooth divine slow motion + crossfades)
         res = (720, 1280) if is_vert else (1280, 720)
         fps = 24
-        xfade = 0.45
-        preset = "veryfast"
-        crf = "22"
+        xfade = 0.0 if low_ram else 0.45
+        preset = "ultrafast" if low_ram else "veryfast"
+        crf = "22" if low_ram else "20"
         a_br = "160k"
-        use_concat_demuxer = False
+        use_concat_demuxer = low_ram
         use_vfx = True
-        threads = []
+        threads = ["-threads", "2"] if low_ram else []
     else:  # hd1080 final master
         res = base_res
         fps = 24 if low_ram else 30

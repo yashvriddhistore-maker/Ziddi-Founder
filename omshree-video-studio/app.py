@@ -126,12 +126,24 @@ def _est_total_sec(format_key: str, quality: str = "preview") -> int:
     if low_ram:
         # Render 0.5 vCPU / 512MB conservative baselines (never under-promise)
         if quality == "preview":
-            return 300 if format_key == "short" else 600
+            return 240 if format_key == "short" else 480
+        if quality == "hd720":
+            return 540 if format_key == "short" else 960
         return 900 if format_key == "short" else 1500
     # Local PC multi-core baselines (conservative)
     if quality == "preview":
-        return 45 if format_key == "short" else 90
+        return 30 if format_key == "short" else 60
+    if quality == "hd720":
+        return 65 if format_key == "short" else 140
     return 110 if format_key == "short" else 240
+
+
+def _quality_label(quality: str) -> str:
+    if quality == "hd1080":
+        return "1080p Full HD Master"
+    if quality == "hd720":
+        return "720p HD Master"
+    return "480p Fast Preview"
 
 
 def enqueue_render(pid: int, offline_mode: bool = False, quality: str = "preview") -> None:
@@ -139,7 +151,7 @@ def enqueue_render(pid: int, offline_mode: bool = False, quality: str = "preview
     p = db.get_project(pid)
     est = _est_total_sec((p or {}).get("format_key", "detailed"), quality=quality)
     ahead = _render_queue.qsize()
-    label = "480p Fast Preview" if quality == "preview" else "1080p HD Final Master"
+    label = _quality_label(quality)
     db.update_project(
         pid,
         status="Queued",
@@ -231,7 +243,7 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
 
     was_approved = p.get("approval_decision") == "OK"
     fmt_key = p.get("format_key", "detailed")
-    q_label = "480p Fast Preview" if quality == "preview" else "1080p HD Final Master"
+    q_label = _quality_label(quality)
     baseline_est = float(_est_total_sec(fmt_key, quality=quality))
     start_ts = str(int(time.time()))
     start_mono = time.monotonic()
@@ -346,14 +358,14 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
         updated = db.get_project(project_id)
         report = run_proofread(updated, cfg)  # type: ignore[arg-type]
 
-        if quality == "hd1080" and was_approved:
+        if quality in ("hd720", "hd1080") and was_approved:
             db.update_project(
                 project_id,
                 proof_report_json=report,
                 current_stage="auto_posting",
                 status="Approved",
-                render_quality="hd1080",
-                progress="100% Complete — Final 1080p HD Master ready for Auto-Posting!",
+                render_quality=quality,
+                progress=f"100% Complete — Final {_quality_label(quality)} ready!",
                 progress_pct=100,
                 eta_seconds=0,
                 error="",
@@ -366,7 +378,7 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
                 status="Needs Approval",
                 render_quality=quality,
                 approval_decision="",
-                progress="100% Preview Ready (480p Fast) — Approve (OK) to render Final 1080p HD Master",
+                progress=f"100% Ready ({_quality_label(quality)}) — Review & Approve to export 720p / 1080p Master",
                 progress_pct=100,
                 eta_seconds=0,
                 error="",
@@ -552,7 +564,7 @@ def api_run_render(pid: int):
     payload = request.get_json(force=True, silent=True) or {}
     sync = bool(payload.get("sync", False))
     offline = bool(payload.get("offline", False))
-    quality = payload.get("quality") if payload.get("quality") in ("preview", "hd1080") else "preview"
+    quality = payload.get("quality") if payload.get("quality") in ("preview", "hd720", "hd1080") else "preview"
 
     if sync:
         try:
@@ -581,13 +593,65 @@ def api_brand_bible():
     return jsonify({"brand_bible": BRAND_BIBLE})
 
 
+@app.route("/api/projects/<int:pid>/gates", methods=["POST"])
+def api_set_gate(pid: int):
+    """Strict 3-Human-Gate controller: script -> audio -> visuals."""
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    gate = (data.get("gate") or "").strip().lower()
+    approved = 1 if bool(data.get("approved", True)) else 0
+
+    upd: Dict[str, Any] = {}
+    # Optional inline script narration edits saved alongside Gate 1 approval
+    if gate == "script":
+        edited_scenes = data.get("scenes")
+        if isinstance(edited_scenes, list) and p.get("storyboard_json"):
+            sb = dict(p["storyboard_json"])
+            sc_list = list(sb.get("scenes") or [])
+            by_id = {int(s.get("id", i + 1)): s for i, s in enumerate(sc_list)}
+            for item in edited_scenes:
+                sid = int(item.get("id", 0))
+                if sid in by_id and isinstance(item.get("narration"), str) and item["narration"].strip():
+                    narr = item["narration"].strip()
+                    by_id[sid]["narration"] = narr
+                    by_id[sid]["subtitle"] = narr if len(narr) <= 72 else (narr[:69].rsplit(" ", 1)[0] + "…")
+            sb["scenes"] = sc_list
+            upd["storyboard_json"] = sb
+        upd["script_approved"] = approved
+        if not approved:
+            upd["audio_approved"] = 0
+            upd["visuals_approved"] = 0
+        upd["progress"] = "Gate 1 Approved: Script locked — ab Gate 2 (Audio) generate & sun kar approve karein" if approved else "Gate 1 Unlocked: Script editable"
+    elif gate == "audio":
+        if approved and not int(p.get("script_approved") or 0):
+            return jsonify({"error": "Pehle Gate 1 (Script) approve karein!"}), 400
+        upd["audio_approved"] = approved
+        if not approved:
+            upd["visuals_approved"] = 0
+        upd["progress"] = "Gate 2 Approved: Audio locked — ab Gate 3 (Visuals) preview & approve karein" if approved else "Gate 2 Unlocked: Audio editable"
+    elif gate == "visuals":
+        if approved and not int(p.get("audio_approved") or 0):
+            return jsonify({"error": "Pehle Gate 2 (Audio) approve karein!"}), 400
+        upd["visuals_approved"] = approved
+        upd["progress"] = "Gate 3 Approved: Visuals locked — ab 480p Fast Preview compile karein!" if approved else "Gate 3 Unlocked: Visuals editable"
+    else:
+        return jsonify({"error": "Invalid gate (use script, audio, or visuals)"}), 400
+
+    db.update_project(pid, **upd)
+    return jsonify({"project": db.get_project(pid)})
+
+
 @app.route("/api/projects/<int:pid>/part1/audio", methods=["POST"])
 def api_part1_audio(pid: int):
-    """Part 1: Generate / preview scene-by-scene voiceover audio BEFORE visuals or video rendering."""
+    """Part 1 (Gate 2): Generate / preview scene-by-scene voiceover audio (requires Script Approved)."""
     cfg = _cfg()
     p = db.get_project(pid)
     if not p:
         return jsonify({"error": "Project not found"}), 404
+    if not int(p.get("script_approved") or 0):
+        return jsonify({"error": "🔒 Gate 1 Locked: Pehle Script dekh kar 'Approve Script' karein, phir Audio banega!"}), 400
     if not p.get("storyboard_json"):
         p = _run_plan_stages(pid)
 
@@ -671,11 +735,13 @@ def media_scene_audio(pid: int, scene_idx: int):
 
 @app.route("/api/projects/<int:pid>/part2/visuals", methods=["POST"])
 def api_part2_visuals(pid: int):
-    """Part 2: Prepare & preview strictly topic-matched scene visuals BEFORE final video assembly."""
+    """Part 2 (Gate 3): Prepare & preview strictly topic-matched scene visuals (requires Audio Approved)."""
     cfg = _cfg()
     p = db.get_project(pid)
     if not p:
         return jsonify({"error": "Project not found"}), 404
+    if not int(p.get("audio_approved") or 0):
+        return jsonify({"error": "🔒 Gate 2 Locked: Pehle Audio sun kar 'Approve Audio' karein, phir Visuals banenge!"}), 400
     if not p.get("storyboard_json"):
         p = _run_plan_stages(pid)
 
@@ -762,9 +828,14 @@ def media_scene_visual(pid: int, scene_idx: int):
 
 @app.route("/api/projects/<int:pid>/part3/assemble", methods=["POST"])
 def api_part3_assemble(pid: int):
-    """Part 3: Assemble final master video using locked Part 1 Audio + Part 2 Visuals."""
+    """Final Compile: Assemble 480p Fast Preview (or 720p/1080p after approval) using locked Audio + Visuals."""
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if not int(p.get("visuals_approved") or 0):
+        return jsonify({"error": "🔒 Gate 3 Locked: Pehle Visuals dekh kar 'Approve Visuals' karein, phir video compile hoga!"}), 400
     payload = request.get_json(force=True, silent=True) or {}
-    quality = payload.get("quality") if payload.get("quality") in ("preview", "hd1080") else "preview"
+    quality = payload.get("quality") if payload.get("quality") in ("preview", "hd720", "hd1080") else "preview"
     enqueue_render(pid, offline_mode=False, quality=quality)
     return jsonify({"project": db.get_project(pid)}), 202
 
@@ -1355,9 +1426,13 @@ def api_approve(pid: int):
         return jsonify({"error": f"Proofreader found {fails} FAIL item(s). Fix them or override with a note."}), 400
 
     upgrade_1080 = bool(data.get("upgrade_1080", True))
+    target_q = data.get("target_quality")
+    if target_q not in ("hd720", "hd1080", "none"):
+        target_q = "hd1080" if upgrade_1080 else "none"
     sync_upgrade = bool(data.get("sync", False))
     offline = bool(data.get("offline", False))
 
+    do_upgrade = target_q in ("hd720", "hd1080") and p.get("render_quality") != target_q
     db.update_project(
         pid,
         status="Approved",
@@ -1365,14 +1440,14 @@ def api_approve(pid: int):
         reviewer_note=note or "OK",
         approved_at=db.now(),
         current_stage="auto_posting",
-        progress="Approved (OK) — Upgrading to Final 1080p HD Master..." if (upgrade_1080 and p.get("render_quality") != "hd1080") else "Approved (OK) — ready for Auto-Posting",
+        progress=f"Approved (OK) — Rendering Final {_quality_label(target_q)}..." if do_upgrade else "Approved (OK) — ready for Auto-Posting",
     )
 
-    if upgrade_1080 and p.get("render_quality") != "hd1080":
+    if do_upgrade:
         if sync_upgrade:
-            proj = _run_render_and_proofread(pid, offline_mode=offline, quality="hd1080")
+            proj = _run_render_and_proofread(pid, offline_mode=offline, quality=target_q)
             return jsonify({"project": proj})
-        enqueue_render(pid, offline_mode=offline, quality="hd1080")
+        enqueue_render(pid, offline_mode=offline, quality=target_q)
 
     return jsonify({"project": db.get_project(pid)})
 
