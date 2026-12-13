@@ -33,7 +33,7 @@ from engine.audio_vfx_assembler import (
     clear_cancel_render,
     request_cancel_render,
 )
-from engine.kaizen_agent import apply_scene_updates_to_storyboard, run_kaizen_agent_turn
+from engine.kaizen_agent import apply_scene_updates_to_storyboard, run_gate_specialist_agent, run_kaizen_agent_turn
 from engine.local_voice_clone import VOICES_DIR, is_local_clone_available, list_voice_samples
 from engine.media_engine import generate_visuals, generate_voiceovers
 from engine.poster import post_approved_project, posting_readiness
@@ -752,6 +752,62 @@ def api_storage_cleanup():
         "mode": mode,
         "deleted_count": len(deleted_ids),
         "freed_mb": round(freed_bytes / (1024 * 1024), 2),
+    })
+
+
+@app.route("/api/projects/<int:pid>/gate-agent", methods=["POST"])
+def api_gate_specialist_agent(pid: int):
+    """Dedicated domain-specialist AI Agent inside each Gate (script | audio | visuals | compile)."""
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    gate = (data.get("gate") or "script").strip().lower()
+    instruction = (data.get("instruction") or "").strip()
+    if not instruction:
+        return jsonify({"error": "Pehle apna instruction bolein ya likhein."}), 400
+    if gate not in ("script", "audio", "visuals", "compile"):
+        return jsonify({"error": "Invalid gate"}), 400
+
+    cfg = _cfg()
+    if not p.get("storyboard_json"):
+        p = _run_plan_stages(pid)
+
+    active_rules = db.list_kaizen_rules(active_only=True)
+    out = run_gate_specialist_agent(gate, p, instruction, active_rules, cfg)
+
+    sb = dict(p["storyboard_json"] or {})
+    sb, touched = apply_scene_updates_to_storyboard(sb, out.get("scene_updates") or [])
+
+    # Keep script_json narrations in sync when script or audio specialist edits narrations
+    script_json = p.get("script_json")
+    if touched and isinstance(script_json, dict) and isinstance(script_json.get("sections"), list):
+        by_idx = {int(sc.get("id", i + 1)): sc for i, sc in enumerate(sb.get("scenes") or [])}
+        for i, sec in enumerate(script_json["sections"], start=1):
+            if i in by_idx and by_idx[i].get("narration"):
+                sec["narration"] = by_idx[i]["narration"]
+
+    upd: Dict[str, Any] = {"storyboard_json": sb}
+    if script_json is not None:
+        upd["script_json"] = script_json
+    db.update_project(pid, **upd)
+
+    # Silently learn reusable rule in background Kaizen memory
+    rule_txt = (out.get("kaizen_rule") or "").strip()
+    if rule_txt:
+        cat_map = {"script": "Story / Script", "audio": "Voice", "visuals": "Visuals", "compile": "VFX"}
+        existing = {(r.get("rule_text") or "").strip().lower() for r in active_rules}
+        if rule_txt.lower() not in existing:
+            db.add_kaizen_rule(cat_map.get(gate, "General"), rule_txt, source_project_id=pid)
+
+    return jsonify({
+        "ok": True,
+        "gate": gate,
+        "specialist": out["specialist"],
+        "reply": out["reply"],
+        "scenes_updated": touched,
+        "powered_by": out["powered_by"],
+        "project": db.get_project(pid),
     })
 
 

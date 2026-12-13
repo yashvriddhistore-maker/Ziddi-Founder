@@ -1796,6 +1796,96 @@ async function saveRecordedVoiceSample() {
   }
 }
 
+// 4 Dedicated Gate Specialist Agents (Script Master, Audio & SFX Master, Visual Director, VFX Editor)
+const _gateSpecialistReplies = {};
+let _gateMicRec = null;
+
+function _gateSpecialistHtml(gate) {
+  const meta = {
+    script: { title: "📜 SHREE · Script Master", ph: "Script me kya change karna hai? (e.g. Hook exciting banao, conversational Hindi tone rakho...)" },
+    audio: { title: "🎙️ SHREE · Audio & SFX Master", ph: "Voice modulation, pauses ya SFX batayein... (e.g. Scene 1 pe temple bell lagao, pauses badhao)" },
+    visuals: { title: "🎨 SHREE · Visual Director", ph: "Visual style ya scenes batayein... (e.g. Sirf Haldi Mala close-up golden light me dikhao)" },
+    compile: { title: "🎬 SHREE · VFX & Master Editor", ph: "Camera motion, speed ya VFX batayein... (e.g. Slow pan aur calm zoom rakho)" },
+  }[gate] || { title: "✨ SHREE Specialist", ph: "Apna instruction bolein ya likhein..." };
+  const lastRep = _gateSpecialistReplies[gate] || "";
+  return `
+    <div style="margin-top:14px;padding:10px 12px;border-radius:12px;background:#F0FDF4;border:1.5px solid #86EFAC">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <b style="font-size:12.5px;color:#065F46">${meta.title}</b>
+        <span style="font-size:11px;color:#475569">Bol kar ya likh kar refine karein</span>
+      </div>
+      ${lastRep ? `<div style="font-size:12px;color:#065F46;background:#FFF;border:1px solid #BBF7D0;border-radius:8px;padding:7px 10px;margin-bottom:8px;white-space:pre-wrap">${esc(lastRep)}</div>` : ""}
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <input id="gateAgentIn_${gate}" style="flex:1;min-width:200px;margin:0;padding:8px 10px;font-size:12.5px" placeholder="${meta.ph}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendGateSpecialist('${gate}');}" />
+        <button type="button" id="gateMicBtn_${gate}" class="btn" style="padding:7px 10px;font-size:12px;background:#ECFDF5;border-color:#10B981;color:#065F46;font-weight:700" onclick="toggleGateMic('${gate}')">🎙️ Speak</button>
+        <button type="button" id="gateSendBtn_${gate}" class="btn btn-primary" style="padding:7px 12px;font-size:12px" onclick="sendGateSpecialist('${gate}')">✨ Apply</button>
+      </div>
+    </div>`;
+}
+
+function toggleGateMic(gate) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return toast("⚠️ Voice mic ke liye Chrome ya Edge use karein.");
+  const inp = document.getElementById(`gateAgentIn_${gate}`);
+  const btn = document.getElementById(`gateMicBtn_${gate}`);
+  if (!inp) return;
+  if (_gateMicRec) {
+    try { _gateMicRec.stop(); } catch (_) {}
+    _gateMicRec = null;
+    if (btn) { btn.textContent = "🎙️ Speak"; btn.style.background = "#ECFDF5"; btn.style.color = "#065F46"; }
+    if (inp.value.trim()) sendGateSpecialist(gate);
+    return;
+  }
+  let buf = inp.value.trim() ? (inp.value.trim() + " ") : "";
+  const rec = new SR();
+  rec.lang = "hi-IN";
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.onstart = () => {
+    _gateMicRec = rec;
+    if (btn) { btn.textContent = "🔴 Stop & Apply"; btn.style.background = "#FEE2E2"; btn.style.color = "#991B1B"; }
+    toast("🎙️ Bolna shuru karein — khatam hone par 'Stop & Apply' dabaiye!");
+  };
+  rec.onresult = (ev) => {
+    let interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const t = ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) buf += t + " ";
+      else interim += t;
+    }
+    inp.value = (buf + interim).trim();
+  };
+  rec.onend = () => {
+    _gateMicRec = null;
+    if (btn) { btn.textContent = "🎙️ Speak"; btn.style.background = "#ECFDF5"; btn.style.color = "#065F46"; }
+  };
+  rec.start();
+}
+
+async function sendGateSpecialist(gate) {
+  if (!state.selectedId) return;
+  const inp = document.getElementById(`gateAgentIn_${gate}`);
+  const btn = document.getElementById(`gateSendBtn_${gate}`);
+  const instruction = (inp ? inp.value : "").trim();
+  if (!instruction) return toast("✏️ Pehle instruction bolein ya likhein!");
+  if (btn) { btn.disabled = true; btn.textContent = "..."; }
+  try {
+    const r = await fetch(`/api/projects/${state.selectedId}/gate-agent`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ gate, instruction }),
+    });
+    const d = await r.json();
+    if (!r.ok) return toast(d.error || "Specialist agent failed");
+    _gateSpecialistReplies[gate] = d.reply || "Updated!";
+    toast(`✨ ${d.specialist}: ${d.reply}`);
+    await loadAll(false);
+    await renderWizardStep();
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "✨ Apply"; }
+  }
+}
+
 async function renderWizardStep() {
   if (!state.selectedId) return;
   const r = await fetch(`/api/projects/${state.selectedId}/part-media`);
@@ -1846,7 +1936,7 @@ async function renderWizardStep() {
               <textarea id="wizNarr_${sid}" class="wiz-narr" data-sid="${sid}" style="min-height:66px;margin:0;font-size:13.5px;line-height:1.5">${esc(sc.narration || "")}</textarea>
             </div>`;
         }).join("")}
-      </div>`;
+      </div>` + _gateSpecialistHtml("script");
     foot.innerHTML = `
       <span style="font-size:12px;color:#475569">${g1 ? "✅ Script Approved" : "Step 1 of 4 · Script approve hone par Audio unlock hoga"}</span>
       <button class="btn btn-emerald" onclick="wizApproveScriptAndNext()">✅ Approve Script &amp; Next (Audio) →</button>`;
@@ -1875,7 +1965,7 @@ async function renderWizardStep() {
             <label class="btn" style="padding:3px 8px;font-size:11px;margin:0;cursor:pointer">⬆️ Upload Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadPart1Audio(${it.scene_id}, this)" /></label>
           </div>
           <audio controls style="width:100%;height:34px" src="${it.audio_url}?t=${Date.now()}"></audio>
-        </div>`).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎙️ Audio ban raha hai — upar live progress aur time dikh raha hai..." : "Click '🎙️ Generate Audio' to create voiceovers."}</div>`}`);
+        </div>`).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎙️ Audio ban raha hai — upar live progress aur time dikh raha hai..." : "Click '🎙️ Generate Audio' to create voiceovers."}</div>`}` + _gateSpecialistHtml("audio"));
     foot.innerHTML = `
       <button class="btn" onclick="setWizardStep(1)">← Back to Script</button>
       <button class="btn btn-emerald" onclick="wizApproveGateAndNext('audio', 3)" ${(!g1 || isBusy) ? "disabled" : ""}>✅ Approve Audio &amp; Next (Visuals) →</button>`;
@@ -1903,7 +1993,7 @@ async function renderWizardStep() {
             : `<img style="width:100%;height:115px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="openVisualLightbox('${vUrl}', false, '${safeTitle}')" src="${vUrl}" alt="Scene ${it.scene_id}" />`}
           <label class="btn" style="padding:4px 6px;font-size:11px;margin:0;text-align:center;cursor:pointer">⬆️ Replace Visual<input type="file" accept="image/*,video/*" style="display:none" onchange="uploadPart2Visual(${it.scene_id}, this)" /></label>
         </div>`;
-      }).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🖼️ Visuals taiyaar ho rahe hain — upar live progress dikh raha hai..." : "Click '🖼️ Generate Visuals' to preview every scene."}</div>`}`);
+      }).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🖼️ Visuals taiyaar ho rahe hain — upar live progress dikh raha hai..." : "Click '🖼️ Generate Visuals' to preview every scene."}</div>`}` + _gateSpecialistHtml("visuals"));
     foot.innerHTML = `
       <button class="btn" onclick="setWizardStep(2)">← Back to Audio</button>
       <button class="btn btn-emerald" onclick="wizApproveGateAndNext('visuals', 4)" ${(!g2 || isBusy) ? "disabled" : ""}>✅ Approve Visuals &amp; Next (Compile) →</button>`;
@@ -1918,7 +2008,7 @@ async function renderWizardStep() {
         </select>
         <button class="btn btn-primary" onclick="runPart3Assemble(document.getElementById('wizQualitySel').value)" ${isBusy ? "disabled" : ""}>🎬 Compile / Export Video</button>
       </div>
-      ${p.video_path ? `<video controls style="width:100%;max-height:360px;border-radius:12px;background:#000" src="/media/${p.id}/video?t=${Date.now()}"></video>` : `<div style="padding:24px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎬 Video compile ho raha hai — upar live progress aur remaining time dikh raha hai..." : "Quality choose karke '🎬 Compile / Export Video' dabaiye (pehle 480p Fast Preview recommended hai)."}</div>`}`);
+      ${p.video_path ? `<video controls style="width:100%;max-height:360px;border-radius:12px;background:#000" src="/media/${p.id}/video?t=${Date.now()}"></video>` : `<div style="padding:24px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎬 Video compile ho raha hai — upar live progress aur remaining time dikh raha hai..." : "Quality choose karke '🎬 Compile / Export Video' dabaiye (pehle 480p Fast Preview recommended hai)."}</div>`}` + _gateSpecialistHtml("compile"));
     foot.innerHTML = `
       <button class="btn" onclick="setWizardStep(3)">← Back to Visuals</button>
       <button class="btn" onclick="closeWizardModal()">Done / Close</button>`;

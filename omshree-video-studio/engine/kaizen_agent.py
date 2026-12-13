@@ -312,8 +312,162 @@ def apply_scene_updates_to_storyboard(
             sc.setdefault("vfx_spec", {})["camera_movement"] = cam
             changed = True
 
+        esfx = upd.get("entry_sfx")
+        if isinstance(esfx, str) and esfx in ("none", "subtle_soft_whoosh", "gentle_low_end_pulse"):
+            sc.setdefault("sfx_spec", {})["entry_sfx"] = esfx
+            changed = True
+
         if changed and sid not in touched:
             touched.append(sid)
 
     sb["scenes"] = scenes
     return sb, touched
+
+
+_SPECIALIST_ROLES: Dict[str, Dict[str, str]] = {
+    "script": {
+        "title": "SHREE · Script Master",
+        "focus": (
+            "You are a master Hindi/English spiritual storyteller & scriptwriter. "
+            "Focus ONLY on script quality: gripping curiosity hooks, natural conversational Hindi (not essay/textbook), "
+            "emotional warmth, varied sentence rhythm for voice modulation, authentic Shastra references, NO narrator name self-intro, "
+            "and NO direct miraculous claims. Edit ONLY `narration`, `subtitle`, and `on_screen_banner`."
+        ),
+    },
+    "audio": {
+        "title": "SHREE · Audio & SFX Master",
+        "focus": (
+            "You are a master Voice Director & Sound Designer (SFX/Pacing). "
+            "Focus ONLY on how the script SOUNDS: add natural punctuation pauses (—, ?, !), adjust wording rhythm so XTTS-v2 delivers "
+            "expressive modulation instead of flat monotone, and set `entry_sfx` ('none', 'subtle_soft_whoosh', 'gentle_low_end_pulse') "
+            "and `ambience` ('calm_tanpura') per scene. Keep factual meaning intact."
+        ),
+    },
+    "visuals": {
+        "title": "SHREE · Visual Art Director",
+        "focus": (
+            "You are a master Visual Art Director for divine Sanatan cinema. "
+            "Focus ONLY on `stock_query` (concise English search terms for HD stock video) and `image_prompt` "
+            "(rich cinematic divine composition, deep vibrant colors, golden rim lighting, STRICTLY matching ONLY this video's product/deity — "
+            "NEVER off-topic items!). Do NOT change narration."
+        ),
+    },
+    "compile": {
+        "title": "SHREE · VFX & Master Editor",
+        "focus": (
+            "You are a master Video Editor & VFX Director. "
+            "Focus ONLY on `camera_movement` ('gentle_push_in_zoom', 'slow_pan', 'tilt', 'gentle_pull_out_zoom'), "
+            "`on_screen_banner`, and subtle pacing/transition polish for calm divine elegance. Do NOT rewrite narration unless asked."
+        ),
+    },
+}
+
+
+def run_gate_specialist_agent(
+    gate: str,
+    project: Dict[str, Any],
+    instruction: str,
+    active_rules: List[Dict[str, Any]],
+    cfg: AppConfig,
+) -> Dict[str, Any]:
+    """Run a domain-expert specialist agent for Gate 1 (script), Gate 2 (audio), Gate 3 (visuals), or Gate 4 (compile)."""
+    role = _SPECIALIST_ROLES.get(gate, _SPECIALIST_ROLES["script"])
+    sb = project.get("storyboard_json") or {}
+    scenes = list(sb.get("scenes") or [])
+
+    compact_scenes = [
+        {
+            "id": sc.get("id", idx + 1),
+            "aida_phase": sc.get("aida_phase", ""),
+            "chapter_title": sc.get("chapter_title", ""),
+            "narration": sc.get("narration", ""),
+            "subtitle": sc.get("subtitle", ""),
+            "stock_query": sc.get("stock_query", ""),
+            "image_prompt": sc.get("image_prompt", ""),
+            "on_screen_banner": sc.get("on_screen_banner", ""),
+            "camera_movement": (sc.get("vfx_spec") or {}).get("camera_movement", ""),
+            "entry_sfx": (sc.get("sfx_spec") or {}).get("entry_sfx", "none"),
+        }
+        for idx, sc in enumerate(scenes)
+    ]
+
+    if cfg.gemini_api_key:
+        sys_prompt = f"""You are **{role['title']}** inside OM SHREE Studio.
+{role['focus']}
+
+{brand_bible_prompt_block()}
+
+Return ONLY valid JSON:
+{{
+  "reply": "Short, clear Hinglish confirmation of exact changes made (1-2 sentences, no fluff)",
+  "scene_updates": [
+    {{
+      "id": 1,
+      "narration": "...",
+      "subtitle": "...",
+      "stock_query": "...",
+      "image_prompt": "...",
+      "on_screen_banner": "...",
+      "camera_movement": "gentle_push_in_zoom",
+      "entry_sfx": "subtle_soft_whoosh"
+    }}
+  ],
+  "kaizen_rule": "Optional 1-line reusable rule for future videos (or empty string if one-off)"
+}}
+Only include fields in `scene_updates` that you actually changed."""
+        user_payload = json.dumps(
+            {
+                "gate": gate,
+                "topic": project.get("topic"),
+                "item_focus": project.get("item_focus"),
+                "language": project.get("language"),
+                "active_rules": [r.get("rule_text") for r in (active_rules or [])[:12]],
+                "scenes": compact_scenes,
+                "owner_instruction": instruction,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            data = _call_gemini_agent(sys_prompt, user_payload, cfg.gemini_api_key)
+            return {
+                "specialist": role["title"],
+                "reply": (data.get("reply") or "Changes apply kar diye hain!").strip(),
+                "scene_updates": data.get("scene_updates") if isinstance(data.get("scene_updates"), list) else [],
+                "kaizen_rule": (data.get("kaizen_rule") or "").strip(),
+                "powered_by": "gemini",
+            }
+        except Exception as exc:
+            print(f"[GateSpecialist:{gate}] Gemini fallback ({exc})")
+
+    # Clean offline specialist fallback (still applies smart domain tweaks without corrupting narration!)
+    updates: List[Dict[str, Any]] = []
+    low = instruction.lower()
+    if gate == "visuals":
+        for sc in compact_scenes:
+            updates.append({
+                "id": sc["id"],
+                "stock_query": f"{project.get('item_focus') or project.get('topic')} {instruction[:45]}".strip(),
+                "image_prompt": f"{sc.get('image_prompt', '')}, {instruction[:80]}".strip(", "),
+            })
+        reply = f"Saare {len(updates)} scenes ke visual prompts & search queries update kar diye hain. Ab '↻ Regenerate' dabakar naye visuals dekh lein!"
+    elif gate == "compile":
+        moves = ("gentle_push_in_zoom", "slow_pan", "tilt", "gentle_pull_out_zoom")
+        for i, sc in enumerate(compact_scenes):
+            mv = "slow_pan" if "pan" in low else ("gentle_push_in_zoom" if "zoom" in low else moves[i % len(moves)])
+            updates.append({"id": sc["id"], "camera_movement": mv})
+        reply = "Camera motion aur VFX pacing update kar di hai — ab fresh compile kar sakte hain!"
+    elif gate == "audio":
+        for i, sc in enumerate(compact_scenes):
+            sfx = "gentle_low_end_pulse" if ("bell" in low or "pulse" in low or i == 0) else "subtle_soft_whoosh"
+            updates.append({"id": sc["id"], "entry_sfx": sfx})
+        reply = "Audio pacing & SFX cues update kar diye hain — ab '↻ Regenerate' dabakar sun lein!"
+    else:
+        reply = "Note kar liya! Full AI script rewrite ke liye `.env` me `GEMINI_API_KEY` active karein, ya upar 🎙️ mic se scene direct bol kar update kar lein."
+
+    return {
+        "specialist": role["title"],
+        "reply": reply,
+        "scene_updates": updates,
+        "kaizen_rule": instruction.strip()[:200] if len(instruction.strip()) >= 14 else "",
+        "powered_by": "fallback",
+    }
