@@ -375,7 +375,7 @@
             <p class="zone-desc">Keep each video slim &amp; calm (max 4 talking points). Extra subtopics automatically move to Next Video Ideas.</p>
 
             <label>Focused Video Topic (Hindi / English) *</label>
-            <input id="inTopic" placeholder="जैसे: नेपाल बनाम इंडोनेशिया 5 मुखी रुद्राक्ष का प्रामाणिक अंतर" />
+            <input id="inTopic" placeholder="Bas topic likhein (jaise: Haldi Mala, 4 Mukhi Rudraksha) aur Enter dabaiye..." onkeydown="if(event.key==='Enter'){event.preventDefault();runShreeResearch();}" />
 
             <div class="two">
               <div>
@@ -394,47 +394,51 @@
               </div>
             </div>
 
-            <div class="two">
-              <div>
-                <label>Item Focus</label>
-                <input id="inItem" value="5 Mukhi Nepali Rudraksha" />
-              </div>
-              <div>
-                <label>Origin / Story Context</label>
-                <input id="inOrigin" value="नेपाल बनाम इंडोनेशिया की प्राकृतिक उत्पत्ति" />
-              </div>
+            <label>Landing Page URL (Optional — SHREE khud padh kar Item Focus nikaal lega)</label>
+            <input id="inCta" placeholder="https://your-landing-page.com" />
+
+            <div class="row" style="margin-top:10px">
+              <button class="btn btn-primary" id="btnResearchTopic" onclick="runShreeResearch()">✨ SHREE Research Karein</button>
             </div>
 
-            <div class="two">
-              <div>
-                <label>Shastra / Granth Reference</label>
-                <input id="inGranth" value="शिव पुराण एवं सनातन ऋषि परंपरा" />
+            <!-- Auto-filled editable fields revealed ONLY after SHREE researches the topic -->
+            <div id="researchedFieldsWrap" style="display:none;margin-top:12px;padding:12px;border-radius:12px;background:#F0FDF4;border:1.5px solid #86EFAC">
+              <div style="font-weight:800;font-size:12.5px;color:#065F46;margin-bottom:6px">✨ SHREE ne ye details nikaali hain — Check / Edit karein, phir OK dabaiye:</div>
+              <div id="researchSummaryText" style="white-space:pre-wrap;font-size:12px;color:#065F46;line-height:1.45;margin-bottom:8px"></div>
+
+              <div class="two">
+                <div>
+                  <label>Item Focus</label>
+                  <input id="inItem" value="" />
+                </div>
+                <div>
+                  <label>Origin / Story Context</label>
+                  <input id="inOrigin" value="" />
+                </div>
               </div>
-              <div>
-                <label>External CTA / Landing Page URL</label>
-                <input id="inCta" placeholder="https://your-landing-page.com" />
+
+              <div class="two">
+                <div>
+                  <label>Shastra / Granth Reference</label>
+                  <input id="inGranth" value="" />
+                </div>
+                <div>
+                  <label>Narrator Voice Engine</label>
+                  <select id="inVoiceMode">
+                    {% if local_clone_available %}
+                    <option value="cloned" selected>🎙️ My Cloned Voice — Rahul Vats (Local PC)</option>
+                    <option value="fast">⚡ Fast Neural Voice</option>
+                    {% else %}
+                    <option value="fast" selected>⚡ Fast Neural Voice</option>
+                    <option value="cloned">🎙️ My Cloned Voice (Local PC)</option>
+                    {% endif %}
+                  </select>
+                </div>
               </div>
-            </div>
 
-            <label>Narrator Voice Engine</label>
-            <select id="inVoiceMode">
-              {% if local_clone_available %}
-              <option value="cloned" selected>🎙️ My Cloned Voice — Rahul Vats (XTTS-v2 Local PC)</option>
-              <option value="fast">⚡ Fast Neural Voice (Madhur — Quick Preview)</option>
-              {% else %}
-              <option value="fast" selected>⚡ Fast Neural Voice (Madhur — Cloud Ready)</option>
-              <option value="cloned">🎙️ My Cloned Voice — Rahul Vats (Available on Local PC)</option>
-              {% endif %}
-            </select>
-
-            <div id="researchReviewBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#F0FDF4;border:1.5px solid #86EFAC;font-size:12px;color:#065F46">
-              <div style="font-weight:800;margin-bottom:4px">✨ SHREE Topic Breakdown (Check &amp; Edit fields above, then click OK)</div>
-              <div id="researchSummaryText" style="white-space:pre-wrap;line-height:1.45"></div>
-            </div>
-
-            <div class="row">
-              <button class="btn" id="btnResearchTopic" style="background:#EFF6FF;border-color:#93C5FD;color:#1E40AF;font-weight:700" onclick="runShreeResearch()">🔍 1. SHREE Auto-Research</button>
-              <button class="btn btn-primary" id="btnCreatePlan" onclick="submitInitial(false)">✅ 2. OK — Plan Script (Gate 1)</button>
+              <div class="row" style="margin-top:10px">
+                <button class="btn btn-emerald" id="btnCreatePlan" onclick="submitInitial(false)">✅ OK — Aage Badhein (Create Script)</button>
+              </div>
             </div>
           </div>
 
@@ -1474,15 +1478,15 @@ async function runShreeResearch() {
     if (res.item_focus) document.getElementById("inItem").value = res.item_focus;
     if (res.origin_context) document.getElementById("inOrigin").value = res.origin_context;
     if (res.shastra_granth_ref) document.getElementById("inGranth").value = res.shastra_granth_ref;
-    const box = document.getElementById("researchReviewBox");
+    const wrap = document.getElementById("researchedFieldsWrap");
     const txt = document.getElementById("researchSummaryText");
-    if (box && txt) {
+    if (wrap) wrap.style.display = "block";
+    if (txt) {
       txt.textContent = res.breakdown_notes || `Devi/Devta: ${res.connected_deity}\nGranth: ${res.shastra_granth_ref}`;
-      box.style.display = "block";
     }
-    toast("✨ SHREE ne Devi/Devta, Granth & Context auto-fill kar diye! Check karke OK dabaiye.");
+    toast("✨ SHREE ne saare details auto-fill kar diye! Check karke OK dabaiye.");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "🔍 1. SHREE Auto-Research"; }
+    if (btn) { btn.disabled = false; btn.textContent = "✨ SHREE Research Karein"; }
   }
 }
 
