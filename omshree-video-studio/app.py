@@ -652,9 +652,13 @@ def api_cancel_render(pid: int):
 
 @app.route("/api/voices", methods=["GET"])
 def api_list_voices():
-    """Return all available offline cloned voice samples + fast neural fallback."""
-    samples = list_voice_samples() if is_local_clone_available() else []
-    return jsonify({"clone_available": is_local_clone_available(), "voices": samples})
+    """Always list all saved voice samples (default + uploaded), tagging availability clearly."""
+    avail = is_local_clone_available()
+    samples = list_voice_samples()
+    if not avail:
+        for s in samples:
+            s["label"] = s["label"] + " [Run on Local PC]"
+    return jsonify({"clone_available": avail, "voices": samples})
 
 
 @app.route("/api/voices/upload", methods=["POST"])

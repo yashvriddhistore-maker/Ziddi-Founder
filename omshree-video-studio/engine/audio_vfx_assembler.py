@@ -99,13 +99,16 @@ def _run_ff_with_progress(
     if not on_tick or total_dur_sec <= 0.5:
         _run_ff(cmd, cwd=cwd, project_id=project_id)
         return
-    # Inject -progress pipe:1 -nostats right after ffmpeg binary
+    # Inject -progress pipe:1 -nostats right after ffmpeg binary.
+    # Write stderr to a temp file (NOT stderr=PIPE) so FFmpeg NEVER deadlocks on Windows' 4KB pipe buffer!
     full_cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    err_path = (cwd or Path.cwd()) / f"_ff_err_{project_id or 0}_{int(time.time())}.log"
+    err_fp = open(err_path, "w", encoding="utf-8", errors="ignore")
     proc = subprocess.Popen(
         full_cmd,
         cwd=str(cwd) if cwd else None,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=err_fp,
         text=True,
         encoding="utf-8",
         errors="ignore",
@@ -134,10 +137,17 @@ def _run_ff_with_progress(
                         speed_x = enc_sec / elapsed
                         rem_sec = max(2.0, ((total_dur_sec - enc_sec) / max(0.05, speed_x)) * 1.15)
                         on_tick(frac, rem_sec, speed_x)
-        _, err = proc.communicate()
+        proc.wait()
     finally:
+        err_fp.close()
         if project_id and _ACTIVE_PROCS.get(project_id) is proc:
             _ACTIVE_PROCS.pop(project_id, None)
+    err = ""
+    try:
+        err = err_path.read_text(encoding="utf-8", errors="ignore")
+        err_path.unlink(missing_ok=True)
+    except Exception:
+        pass
     if project_id and is_render_cancelled(project_id):
         raise RuntimeError("CANCELLED_BY_USER")
     if proc.returncode != 0:
