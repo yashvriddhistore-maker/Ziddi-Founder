@@ -584,10 +584,13 @@
             <div style="background:#FFF;border:1px solid var(--border);border-radius:10px;padding:10px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                 <div><b style="font-size:12.5px">4️⃣ Compile Video</b> <span id="g4Status" class="status-tag st-warn">🔒 Locked</span></div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button class="btn btn-primary" id="btnPart3Assemble" style="padding:6px 12px;font-size:12px" onclick="runPart3Assemble('preview')" disabled>🎬 Compile 480p Fast Preview</button>
-                  <button class="btn" id="btnExport720" style="padding:6px 10px;font-size:12px" onclick="runPart3Assemble('hd720')" disabled>✨ Export 720p HD</button>
-                  <button class="btn btn-emerald" id="btnExport1080" style="padding:6px 10px;font-size:12px" onclick="runPart3Assemble('hd1080')" disabled>🏆 Export 1080p Full HD</button>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <select id="compileQualitySel" style="width:auto;padding:6px 10px;font-size:12px;border-radius:8px;border:1px solid var(--border)" disabled>
+                    <option value="preview" selected>480p Fast Preview</option>
+                    <option value="hd720">720p HD Master</option>
+                    <option value="hd1080">1080p Full HD Master</option>
+                  </select>
+                  <button class="btn btn-primary" id="btnPart3Assemble" style="padding:6px 14px;font-size:12px" onclick="runPart3Assemble(document.getElementById('compileQualitySel').value)" disabled>🎬 Compile / Export</button>
                 </div>
               </div>
             </div>
@@ -694,6 +697,16 @@
   </div>
 
   <div class="toast" id="toast"></div>
+
+<div class="wiz-backdrop" id="visualLightbox" style="z-index:110" onclick="if(event.target===this)closeVisualLightbox()">
+  <div style="background:#0F172A;border-radius:16px;padding:14px;max-width:92vw;max-height:90vh;display:flex;flex-direction:column;gap:10px;box-shadow:0 24px 64px rgba(0,0,0,.55)">
+    <div style="display:flex;justify-content:space-between;align-items:center;color:#FFF">
+      <b id="lbTitle" style="font-size:14px">Scene Visual Preview</b>
+      <button onclick="closeVisualLightbox()" style="border:none;background:rgba(255,255,255,.18);color:#FFF;border-radius:8px;padding:5px 12px;font-weight:800;cursor:pointer">✕ Close</button>
+    </div>
+    <div id="lbMedia" style="display:flex;align-items:center;justify-content:center;max-height:78vh;overflow:hidden"></div>
+  </div>
+</div>
 
 <!-- FOCUSED 4-STEP PRODUCTION POP-UP WIZARD -->
 <div class="wiz-backdrop" id="wizardModal">
@@ -1436,16 +1449,14 @@ function syncGateUI(p) {
   const bV = document.getElementById("btnPart2Visuals");
   const bG3 = document.getElementById("btnApproveGate3");
   const bC = document.getElementById("btnPart3Assemble");
-  const b720 = document.getElementById("btnExport720");
-  const b1080 = document.getElementById("btnExport1080");
+  const qSel = document.getElementById("compileQualitySel");
 
   if (bA) bA.disabled = !g1;
   if (bG2) bG2.disabled = !g1;
   if (bV) bV.disabled = !g2;
   if (bG3) bG3.disabled = !g2;
   if (bC) bC.disabled = !g3;
-  if (b720) b720.disabled = !(g3 && has480);
-  if (b1080) b1080.disabled = !(g3 && has480);
+  if (qSel) qSel.disabled = !g3;
 }
 
 function toggleGate1Script() {
@@ -1585,9 +1596,10 @@ function openWizardModal(forcedStep = null) {
   _wizPollTimer = setInterval(async () => {
     const m = document.getElementById("wizardModal");
     if (!m || m.style.display !== "flex") return;
+    if (_wizStep === 1) return; // Never overwrite user typing/speaking in Step 1 Script!
+    await loadAll(false);
     const cur = state.projects.find(x => x.id === state.selectedId);
     if (cur && (cur.status === "Processing" || cur.status === "Queued")) {
-      await loadAll(false);
       await renderWizardStep();
     }
   }, 2000);
@@ -1795,26 +1807,36 @@ async function renderWizardStep() {
           <button class="btn" onclick="runPart2Visuals(true)" ${isBusy ? "disabled" : ""}>↻ Regenerate All</button>
         </div>
       </div>
-      ${visualScenes.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px">${visualScenes.map(it => `
+      ${visualScenes.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px">${visualScenes.map(it => {
+        const vUrl = `${it.visual_url}?t=${Date.now()}`;
+        const safeTitle = esc(`Scene ${it.scene_id} · ${it.title || ""}`).replace(/'/g, "");
+        return `
         <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:8px;font-size:12px;display:flex;flex-direction:column;gap:6px">
-          <b>Scene ${it.scene_id}</b>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <b>Scene ${it.scene_id}</b>
+            <button type="button" class="btn" style="padding:2px 7px;font-size:11px" onclick="openVisualLightbox('${vUrl}', ${it.is_video ? "true" : "false"}, '${safeTitle}')">🔍 Enlarge</button>
+          </div>
           ${it.is_video
-            ? `<video muted loop autoplay playsinline style="width:100%;height:115px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}"></video>`
-            : `<img style="width:100%;height:115px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}" alt="Scene ${it.scene_id}" />`}
+            ? `<video muted loop autoplay playsinline style="width:100%;height:115px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="openVisualLightbox('${vUrl}', true, '${safeTitle}')" src="${vUrl}"></video>`
+            : `<img style="width:100%;height:115px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="openVisualLightbox('${vUrl}', false, '${safeTitle}')" src="${vUrl}" alt="Scene ${it.scene_id}" />`}
           <label class="btn" style="padding:4px 6px;font-size:11px;margin:0;text-align:center;cursor:pointer">⬆️ Replace Visual<input type="file" accept="image/*,video/*" style="display:none" onchange="uploadPart2Visual(${it.scene_id}, this)" /></label>
-        </div>`).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🖼️ Visuals taiyaar ho rahe hain — upar live progress dikh raha hai..." : "Click '🖼️ Generate Visuals' to preview every scene."}</div>`}`);
+        </div>`;
+      }).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🖼️ Visuals taiyaar ho rahe hain — upar live progress dikh raha hai..." : "Click '🖼️ Generate Visuals' to preview every scene."}</div>`}`);
     foot.innerHTML = `
       <button class="btn" onclick="setWizardStep(2)">← Back to Audio</button>
       <button class="btn btn-emerald" onclick="wizApproveGateAndNext('visuals', 4)" ${(!g2 || isBusy) ? "disabled" : ""}>✅ Approve Visuals &amp; Next (Compile) →</button>`;
   } else {
-    // STEP 4: COMPILE 480P FIRST -> EXPORT 720P / 1080P MASTER
+    // STEP 4: COMPILE QUALITY DROPDOWN + SINGLE CLEAN EXPORT BUTTON
     body.innerHTML = _wizProgressHtml(p) + (!g3 ? `<div style="padding:18px;text-align:center;color:#991B1B;font-weight:700">🔒 Pehle Step 3 (Visuals) Approve karein!</div>` : `
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-        <button class="btn btn-primary" onclick="runPart3Assemble('preview')" ${isBusy ? "disabled" : ""}>🎬 Compile 480p Fast Preview</button>
-        <button class="btn" onclick="runPart3Assemble('hd720')" ${(!p.video_path || isBusy) ? "disabled" : ""}>✨ Export 720p HD</button>
-        <button class="btn btn-emerald" onclick="runPart3Assemble('hd1080')" ${(!p.video_path || isBusy) ? "disabled" : ""}>🏆 Export 1080p Full HD</button>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
+        <select id="wizQualitySel" style="width:auto;padding:8px 12px;font-size:13px;border-radius:8px;border:1px solid var(--border)" ${isBusy ? "disabled" : ""}>
+          <option value="preview" selected>480p Fast Preview</option>
+          <option value="hd720">720p HD Master</option>
+          <option value="hd1080">1080p Full HD Master</option>
+        </select>
+        <button class="btn btn-primary" onclick="runPart3Assemble(document.getElementById('wizQualitySel').value)" ${isBusy ? "disabled" : ""}>🎬 Compile / Export Video</button>
       </div>
-      ${p.video_path ? `<video controls style="width:100%;max-height:360px;border-radius:12px;background:#000" src="/media/${p.id}/video?t=${Date.now()}"></video>` : `<div style="padding:24px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎬 480p Fast Preview compile ho raha hai — upar live progress aur remaining time dikh raha hai..." : "Pehle '🎬 Compile 480p Fast Preview' dabaiye, dekh kar OK lage toh 720p ya 1080p export karein."}</div>`}`);
+      ${p.video_path ? `<video controls style="width:100%;max-height:360px;border-radius:12px;background:#000" src="/media/${p.id}/video?t=${Date.now()}"></video>` : `<div style="padding:24px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎬 Video compile ho raha hai — upar live progress aur remaining time dikh raha hai..." : "Quality choose karke '🎬 Compile / Export Video' dabaiye (pehle 480p Fast Preview recommended hai)."}</div>`}`);
     foot.innerHTML = `
       <button class="btn" onclick="setWizardStep(3)">← Back to Visuals</button>
       <button class="btn" onclick="closeWizardModal()">Done / Close</button>`;
@@ -1919,8 +1941,30 @@ async function runPart3Assemble(quality = "preview") {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) return toast(d.error || "Compile failed");
   const ql = quality === "hd1080" ? "1080p Full HD" : (quality === "hd720" ? "720p HD" : "480p Fast Preview");
-  toast(`🎬 ${ql} compile queued!`);
+  toast(`🎬 ${ql} compile started! Live progress & ETA dikh raha hai.`);
   await loadAll(false);
+  if (document.getElementById("wizardModal")?.style.display === "flex") {
+    await renderWizardStep();
+  }
+}
+
+function openVisualLightbox(url, isVideo, title) {
+  const lb = document.getElementById("visualLightbox");
+  const m = document.getElementById("lbMedia");
+  const t = document.getElementById("lbTitle");
+  if (!lb || !m) return;
+  if (t) t.textContent = title || "Scene Visual Preview";
+  m.innerHTML = isVideo
+    ? `<video controls autoplay loop playsinline style="max-width:86vw;max-height:76vh;border-radius:10px;background:#000" src="${url}"></video>`
+    : `<img style="max-width:86vw;max-height:76vh;border-radius:10px;object-fit:contain" src="${url}" alt="preview" />`;
+  lb.style.display = "flex";
+}
+
+function closeVisualLightbox() {
+  const lb = document.getElementById("visualLightbox");
+  const m = document.getElementById("lbMedia");
+  if (m) m.innerHTML = "";
+  if (lb) lb.style.display = "none";
 }
 
 async function rebuildFromKaizen() {
