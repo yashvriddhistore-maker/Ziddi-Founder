@@ -4,10 +4,31 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from brand_bible import BRAND_BIBLE, brand_bible_prompt_block
-from config import AppConfig
+from config import AppConfig, ROOT_DIR
+
+SKILLS_DIR = ROOT_DIR / "skills"
+_SKILL_FILES = {
+    "script": "script_master.md",
+    "audio": "audio_sfx_master.md",
+    "visuals": "visual_director.md",
+    "compile": "vfx_editor.md",
+}
+
+
+def load_gate_skill_text(gate: str) -> str:
+    """Load the dedicated domain-mastery Skill markdown file for a given gate."""
+    fname = _SKILL_FILES.get(gate)
+    if not fname:
+        return ""
+    p = SKILLS_DIR / fname
+    try:
+        return p.read_text(encoding="utf-8").strip() if p.exists() else ""
+    except Exception:
+        return ""
 
 
 VALID_CATEGORIES = (
@@ -392,8 +413,11 @@ def run_gate_specialist_agent(
     ]
 
     if cfg.gemini_api_key:
+        skill_md = load_gate_skill_text(gate)
         sys_prompt = f"""You are **{role['title']}** inside OM SHREE Studio.
 {role['focus']}
+
+{skill_md}
 
 {brand_bible_prompt_block()}
 
