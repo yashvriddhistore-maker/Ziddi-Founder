@@ -2205,9 +2205,25 @@ async function approveActive(decision) {
 
 async function postActive() {
   if (!state.selectedId) return;
-  const r = await fetch(`/api/projects/${state.selectedId}/post`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ privacy: document.getElementById("postPrivacy").value }) });
+  const privacy = document.getElementById("postPrivacy").value;
+  // Step 1: Request 6-digit One-Time Publish Auth Code
+  const rc = await fetch(`/api/projects/${state.selectedId}/post/request-code`, { method: "POST" });
+  const dc = await rc.json();
+  if (!rc.ok) return toast(dc.error || "Could not generate auth code");
+  const typed = window.prompt(
+    `🔐 YouTube Auto-Post Auth Code: ${dc.code}\n(Privacy: ${privacy.toUpperCase()} · Valid 5 min)\n\nPosting ka access dene ke liye ye 6-digit code enter karke OK dabaiye:`
+  );
+  if (!typed || typed.trim() !== String(dc.code)) {
+    return toast("Posting cancelled — auth code match nahi hua.");
+  }
+  toast("🚀 Uploading to YouTube...");
+  const r = await fetch(`/api/projects/${state.selectedId}/post`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ privacy, publish_code: typed.trim() }),
+  });
   const d = await r.json();
-  toast(r.ok ? "Auto-posted successfully!" : (d.error || "Post failed"));
+  toast(r.ok ? "✅ Auto-posted to YouTube successfully!" : (d.error || "Post failed"));
   loadAll(false);
 }
 

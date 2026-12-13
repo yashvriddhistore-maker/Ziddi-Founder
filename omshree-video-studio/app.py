@@ -1771,9 +1771,35 @@ def api_approve(pid: int):
     return jsonify({"project": db.get_project(pid)})
 
 
+# One-time 6-digit publish auth codes: project_id -> (code, expires_monotonic)
+_publish_codes: Dict[int, tuple[str, float]] = {}
+
+
+@app.route("/api/projects/<int:pid>/post/request-code", methods=["POST"])
+def api_request_post_code(pid: int):
+    """Generate a 6-digit one-time auth code (5 min TTL) before allowing YouTube auto-post."""
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("status") != "Approved" or p.get("approval_decision") != "OK":
+        return jsonify({"error": "Pehle Human Final Approval ('OK') dein!"}), 403
+    code = f"{secrets.randbelow(900000) + 100000}"
+    _publish_codes[pid] = (code, time.monotonic() + 300.0)
+    print(f"[PublishAuth] Project #{pid} One-Time YouTube Post Code: {code} (valid 5 min)")
+    # Optional: forward OTP to external Telegram/WhatsApp/Email webhook if configured
+    otp_hook = os.getenv("PUBLISH_OTP_WEBHOOK_URL", "").strip()
+    if otp_hook:
+        try:
+            import requests  # type: ignore
+            requests.post(otp_hook, json={"project_id": pid, "topic": p.get("topic"), "code": code}, timeout=8)
+        except Exception:
+            pass
+    return jsonify({"ok": True, "code": code, "expires_in_sec": 300})
+
+
 @app.route("/api/projects/<int:pid>/post", methods=["POST"])
 def api_post(pid: int):
-    """Stage 9: Approval-gated auto-posting (403 unless Human Approval == 'OK')."""
+    """Stage 9: Approval + 6-Digit Auth Code gated auto-posting."""
     p = db.get_project(pid)
     if not p:
         return jsonify({"error": "Project not found"}), 404
@@ -1781,6 +1807,12 @@ def api_post(pid: int):
         return jsonify({"error": "Blocked by Approval Gate: Human Final Approval ('OK') is required first."}), 403
 
     data = request.get_json(force=True, silent=True) or {}
+    got_code = str(data.get("publish_code") or "").strip()
+    rec = _publish_codes.get(pid)
+    if not rec or time.monotonic() > rec[1] or not hmac.compare_digest(got_code, rec[0]):
+        return jsonify({"error": "🔐 Invalid or expired 6-digit Publish Auth Code! Please request a fresh code."}), 403
+    _publish_codes.pop(pid, None)  # One-time use: consume immediately!
+
     db.update_project(
         pid,
         privacy=data.get("privacy") or p.get("privacy") or "private",
