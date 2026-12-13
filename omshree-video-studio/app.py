@@ -706,9 +706,54 @@ def api_set_gate(pid: int):
     return jsonify({"project": db.get_project(pid)})
 
 
+@app.route("/api/projects/<int:pid>/part-media", methods=["GET"])
+def api_part_media(pid: int):
+    """Return all currently generated scene audios & visuals so the Pop-up Wizard can display them anytime."""
+    cfg = _cfg()
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    _, work = _project_work_dir(p, cfg)
+    sb = p.get("storyboard_json") or {}
+    scenes = sb.get("scenes") or []
+    audio_scenes = []
+    visual_scenes = []
+    for idx, sc in enumerate(scenes, start=1):
+        wav_p = work / "audio" / f"scene_{idx:02d}.wav"
+        if wav_p.exists() and wav_p.stat().st_size > 2000:
+            audio_scenes.append({
+                "scene_id": idx,
+                "title": sc.get("chapter_title", f"Scene {idx}"),
+                "narration": sc.get("narration", ""),
+                "duration_sec": sc.get("actual_duration_sec") or 0,
+                "audio_url": f"/media/{pid}/scene-audio/{idx}",
+            })
+        png_p = work / "images" / f"scene_{idx:02d}.png"
+        mp4_p = work / "images" / f"scene_{idx:02d}.mp4"
+        if png_p.exists() and png_p.stat().st_size > 2000:
+            visual_scenes.append({
+                "scene_id": idx,
+                "title": sc.get("chapter_title", f"Scene {idx}"),
+                "is_video": False,
+                "visual_url": f"/media/{pid}/scene-visual/{idx}",
+            })
+        elif mp4_p.exists() and mp4_p.stat().st_size > 10000:
+            visual_scenes.append({
+                "scene_id": idx,
+                "title": sc.get("chapter_title", f"Scene {idx}"),
+                "is_video": True,
+                "visual_url": f"/media/{pid}/scene-visual/{idx}",
+            })
+    return jsonify({
+        "project": _enrich_live_timing(p),
+        "audio_scenes": audio_scenes,
+        "visual_scenes": visual_scenes,
+    })
+
+
 @app.route("/api/projects/<int:pid>/part1/audio", methods=["POST"])
 def api_part1_audio(pid: int):
-    """Part 1 (Gate 2): Generate / preview scene-by-scene voiceover audio (requires Script Approved)."""
+    """Part 1 (Gate 2): Async background scene-by-scene audio generation with live % & real-speed ETA."""
     cfg = _cfg()
     p = db.get_project(pid)
     if not p:
@@ -727,32 +772,61 @@ def api_part1_audio(pid: int):
         import shutil
         shutil.rmtree(audio_dir, ignore_errors=True)
 
-    sb = p["storyboard_json"]
+    sb = dict(p["storyboard_json"] or {})
     scenes = sb.get("scenes") or []
-    try:
-        audio_items = generate_voiceovers(scenes, audio_dir, p["language"], cfg, offline_mode=False, voice_mode=voice_mode)
-    except Exception as exc:
-        return jsonify({"error": f"Audio generation failed: {exc}"}), 500
-
-    items_meta = []
-    for idx, (sc, (wav_p, dur)) in enumerate(zip(scenes, audio_items), start=1):
-        sc["actual_duration_sec"] = round(dur, 2)
-        items_meta.append({
-            "scene_id": idx,
-            "title": sc.get("chapter_title", f"Scene {idx}"),
-            "narration": sc.get("narration", ""),
-            "duration_sec": round(dur, 2),
-            "audio_url": f"/media/{pid}/scene-audio/{idx}",
-        })
+    n_scenes = max(1, len(scenes))
+    # Conservative initial estimate: XTTS-v2 cloned voice ~28s/scene on CPU; fast neural ~5s/scene
+    per_scene_est = 28.0 if voice_mode == "cloned" else 6.0
+    init_eta = int(round(n_scenes * per_scene_est * 1.15))
+    start_ts = str(int(time.time()))
 
     db.update_project(
         pid,
         out_dir=str(out_dir),
-        storyboard_json=sb,
         voice_mode=voice_mode,
-        progress=f"Part 1 Ready: {len(items_meta)} scene voiceovers generated — listen & lock before Part 2",
+        status="Processing",
+        current_stage="voiceover_and_visuals",
+        progress=f"🎙️ Generating Audio (0/{n_scenes} scenes)...",
+        progress_pct=5,
+        eta_seconds=init_eta,
+        render_started_at=start_ts,
+        error="",
     )
-    return jsonify({"project": db.get_project(pid), "audio_scenes": items_meta, "voice_mode": voice_mode})
+
+    def _bg_audio() -> None:
+        t0 = time.monotonic()
+        try:
+            def _on_vo(done: int, total: int) -> None:
+                elapsed = max(1.0, time.monotonic() - t0)
+                pct = max(8, min(96, int(round(100 * (done / max(1, total))))))
+                avg_per_sc = elapsed / max(1, done)
+                rem = max(3.0, (total - done) * avg_per_sc * 1.20)
+                db.update_project(
+                    pid,
+                    progress=f"🎙️ Audio Ready: Scene {done}/{total}",
+                    progress_pct=pct,
+                    eta_seconds=int(round(rem)),
+                )
+
+            audio_items = generate_voiceovers(
+                scenes, audio_dir, p["language"], cfg, offline_mode=False, voice_mode=voice_mode, progress_cb=_on_vo
+            )
+            for sc, (_, dur) in zip(scenes, audio_items):
+                sc["actual_duration_sec"] = round(dur, 2)
+            db.update_project(
+                pid,
+                storyboard_json=sb,
+                status="Draft",
+                progress=f"✅ Part 1 Audio Complete ({len(scenes)} scenes) — Listen & Approve!",
+                progress_pct=100,
+                eta_seconds=0,
+                error="",
+            )
+        except Exception as exc:
+            db.update_project(pid, status="Failed", progress="Audio generation failed", progress_pct=0, eta_seconds=0, error=str(exc))
+
+    threading.Thread(target=_bg_audio, daemon=True, name=f"audio-{pid}").start()
+    return jsonify({"project": _enrich_live_timing(db.get_project(pid)), "started": True}), 202
 
 
 @app.route("/api/projects/<int:pid>/part1/audio/<int:scene_idx>/upload", methods=["POST"])
@@ -798,7 +872,7 @@ def media_scene_audio(pid: int, scene_idx: int):
 
 @app.route("/api/projects/<int:pid>/part2/visuals", methods=["POST"])
 def api_part2_visuals(pid: int):
-    """Part 2 (Gate 3): Prepare & preview strictly topic-matched scene visuals (requires Audio Approved)."""
+    """Part 2 (Gate 3): Async background strictly topic-matched scene visual prep with live % & ETA."""
     cfg = _cfg()
     p = db.get_project(pid)
     if not p:
@@ -818,28 +892,52 @@ def api_part2_visuals(pid: int):
 
     sb = p["storyboard_json"]
     scenes = sb.get("scenes") or []
+    n_scenes = max(1, len(scenes))
     topic_hint = f"{p.get('topic', '')} {p.get('item_focus', '')} {p.get('origin_context', '')}"
-    try:
-        paths = generate_visuals(scenes, img_dir, p["format_key"], cfg, offline_mode=False, topic_hint=topic_hint)
-    except Exception as exc:
-        return jsonify({"error": f"Visual preparation failed: {exc}"}), 500
-
-    vis_meta = []
-    for idx, (sc, vp) in enumerate(zip(scenes, paths), start=1):
-        vis_meta.append({
-            "scene_id": idx,
-            "title": sc.get("chapter_title", f"Scene {idx}"),
-            "stock_query": sc.get("stock_query", ""),
-            "is_video": vp.suffix.lower() in (".mp4", ".mov", ".webm"),
-            "visual_url": f"/media/{pid}/scene-visual/{idx}",
-        })
+    init_eta = int(round(n_scenes * 8.0 * 1.15))
+    start_ts = str(int(time.time()))
 
     db.update_project(
         pid,
         out_dir=str(out_dir),
-        progress=f"Part 2 Ready: {len(vis_meta)} scene visuals prepared — inspect/replace any scene, then run Part 3",
+        status="Processing",
+        current_stage="voiceover_and_visuals",
+        progress=f"🖼️ Preparing Visuals (0/{n_scenes} scenes)...",
+        progress_pct=5,
+        eta_seconds=init_eta,
+        render_started_at=start_ts,
+        error="",
     )
-    return jsonify({"project": db.get_project(pid), "visual_scenes": vis_meta})
+
+    def _bg_visuals() -> None:
+        t0 = time.monotonic()
+        try:
+            def _on_vis(done: int, total: int) -> None:
+                elapsed = max(1.0, time.monotonic() - t0)
+                pct = max(8, min(96, int(round(100 * (done / max(1, total))))))
+                avg_per_sc = elapsed / max(1, done)
+                rem = max(3.0, (total - done) * avg_per_sc * 1.20)
+                db.update_project(
+                    pid,
+                    progress=f"🖼️ Visual Ready: Scene {done}/{total}",
+                    progress_pct=pct,
+                    eta_seconds=int(round(rem)),
+                )
+
+            generate_visuals(scenes, img_dir, p["format_key"], cfg, offline_mode=False, topic_hint=topic_hint, progress_cb=_on_vis)
+            db.update_project(
+                pid,
+                status="Draft",
+                progress=f"✅ Part 2 Visuals Complete ({n_scenes} scenes) — Inspect & Approve!",
+                progress_pct=100,
+                eta_seconds=0,
+                error="",
+            )
+        except Exception as exc:
+            db.update_project(pid, status="Failed", progress="Visual prep failed", progress_pct=0, eta_seconds=0, error=str(exc))
+
+    threading.Thread(target=_bg_visuals, daemon=True, name=f"visuals-{pid}").start()
+    return jsonify({"project": _enrich_live_timing(db.get_project(pid)), "started": True}), 202
 
 
 @app.route("/api/projects/<int:pid>/part2/visual/<int:scene_idx>/upload", methods=["POST"])

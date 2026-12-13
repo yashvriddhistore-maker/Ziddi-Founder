@@ -257,6 +257,36 @@
       body { flex-direction: column; }
       .sidebar { width: 100%; height: auto; position: static; }
     }
+    /* Focused 4-Step Production Pop-up Wizard */
+    .wiz-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, .62);
+      backdrop-filter: blur(4px); z-index: 90; display: none;
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    .wiz-modal {
+      background: #FFF; width: min(860px, 96vw); max-height: 90vh;
+      border-radius: 18px; box-shadow: 0 24px 60px rgba(0,0,0,.3);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .wiz-head {
+      padding: 14px 20px; background: linear-gradient(90deg, #065F46, #047857);
+      color: #FFF; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .wiz-steps {
+      display: flex; gap: 6px; padding: 10px 20px; background: #F8FAFC;
+      border-bottom: 1px solid var(--border); flex-wrap: wrap;
+    }
+    .wiz-pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1px solid var(--border); background: #FFF; color: #64748B; cursor: pointer;
+    }
+    .wiz-pill.active { background: #065F46; color: #FFF; border-color: #065F46; }
+    .wiz-pill.done { background: #DCFCE7; color: #166534; border-color: #86EFAC; }
+    .wiz-body { padding: 18px 20px; overflow-y: auto; flex: 1; }
+    .wiz-foot {
+      padding: 12px 20px; border-top: 1px solid var(--border); background: #F8FAFC;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
   </style>
 </head>
 <body>
@@ -505,7 +535,10 @@
           <div style="margin-top:12px;padding:12px;border:1.5px solid #CBD5E1;border-radius:12px;background:#F8FAFC">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
               <b style="font-size:13.5px;color:#0F172A">🚦 Step-by-Step Approval Gates (480p First → 720p / 1080p Final)</b>
-              <span id="gateSummaryBadge" style="font-size:11.5px;font-weight:700;color:#475569">Gate 1 Pending</span>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span id="gateSummaryBadge" style="font-size:11.5px;font-weight:700;color:#475569">Gate 1 Pending</span>
+                <button class="btn btn-primary" style="padding:5px 12px;font-size:12px" onclick="openWizardModal()">🚀 Open Pop-up Wizard</button>
+              </div>
             </div>
 
             <!-- GATE 1: SCRIPT -->
@@ -658,6 +691,27 @@
   </div>
 
   <div class="toast" id="toast"></div>
+
+<!-- FOCUSED 4-STEP PRODUCTION POP-UP WIZARD -->
+<div class="wiz-backdrop" id="wizardModal">
+  <div class="wiz-modal">
+    <div class="wiz-head">
+      <div>
+        <div style="font-size:16px;font-weight:800" id="wizTitle">🎬 Step-by-Step Video Production</div>
+        <div style="font-size:11.5px;opacity:.88" id="wizSub">Step 1 Script → Step 2 Audio → Step 3 Visuals → Step 4 480p/HD Video</div>
+      </div>
+      <button onclick="closeWizardModal()" style="border:none;background:rgba(255,255,255,.2);color:#FFF;border-radius:8px;padding:6px 12px;font-weight:800;cursor:pointer">✕ Close</button>
+    </div>
+    <div class="wiz-steps" id="wizStepsBar">
+      <button class="wiz-pill" id="wp1" onclick="setWizardStep(1)">1️⃣ Script</button>
+      <button class="wiz-pill" id="wp2" onclick="setWizardStep(2)">2️⃣ Audio</button>
+      <button class="wiz-pill" id="wp3" onclick="setWizardStep(3)">3️⃣ Visuals</button>
+      <button class="wiz-pill" id="wp4" onclick="setWizardStep(4)">4️⃣ 480p / HD Video</button>
+    </div>
+    <div class="wiz-body" id="wizBody"></div>
+    <div class="wiz-foot" id="wizFoot"></div>
+  </div>
+</div>
 
 <script>
 const STAGES = {{ stages | tojson }};
@@ -992,8 +1046,11 @@ async function submitInitial(alsoRender) {
   if (alsoRender) {
     await fetch(`/api/projects/${pid}/run/render`, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({}) });
     toast("Rendering video + VFX + auto-ducked SFX...");
+    await loadAll(false);
+  } else {
+    await loadAll(false);
+    openWizardModal(1);
   }
-  await loadAll(false);
 }
 
 async function renderActive() {
@@ -1373,8 +1430,7 @@ async function approveGate(gate, approved = true) {
 async function runPart1Audio(force = false) {
   if (!state.selectedId) return toast("Pehle koi video project select ya create karein!");
   const btn = document.getElementById("btnPart1Audio");
-  const grid = document.getElementById("part1AudioGrid");
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ Generating Part 1 Audio..."; }
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Starting Audio..."; }
   try {
     const voice_mode = document.getElementById("inVoiceMode") ? document.getElementById("inVoiceMode").value : undefined;
     const r = await fetch(`/api/projects/${state.selectedId}/part1/audio`, {
@@ -1384,21 +1440,13 @@ async function runPart1Audio(force = false) {
     });
     const d = await r.json();
     if (!r.ok) return toast(d.error || "Part 1 audio failed");
-    const items = d.audio_scenes || [];
-    grid.style.display = "flex";
-    grid.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:12.5px;color:#065F46">🎙️ Part 1: Scene-by-Scene Audio (${items.length} scenes) — Sun kar verify karein ya apni real human voice upload karein:</b><button class="btn" style="padding:4px 8px;font-size:11px" onclick="runPart1Audio(true)">↻ Regenerate All</button></div>` + items.map(it => `
-      <div style="background:#FFF;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:12px">
-        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
-          <b>Scene ${it.scene_id}: ${esc(it.title)} (${it.duration_sec}s)</b>
-          <label class="btn" style="padding:3px 8px;font-size:11px;margin:0;cursor:pointer">⬆️ Upload Human Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadPart1Audio(${it.scene_id}, this)" /></label>
-        </div>
-        <div style="color:#475569;margin:4px 0">${esc(it.narration)}</div>
-        <audio controls style="width:100%;height:32px" src="${it.audio_url}?t=${Date.now()}"></audio>
-      </div>
-    `).join("");
-    toast("🎙️ Part 1 Audio ready! Har scene sun kar check karein.");
+    toast("🎙️ Audio generation started! Live progress & ETA dikh raha hai.");
+    await loadAll(false);
+    if (document.getElementById("wizardModal")?.style.display === "flex") {
+      await renderWizardStep();
+    }
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "1️⃣ Part 1: Preview Audio"; }
+    if (btn) { btn.disabled = false; btn.textContent = "🎙️ Generate & Listen Audio"; }
   }
 }
 
@@ -1410,14 +1458,13 @@ async function uploadPart1Audio(sceneId, inputEl) {
   const r = await fetch(`/api/projects/${state.selectedId}/part1/audio/${sceneId}/upload`, { method: "POST", body: fd });
   if (!r.ok) return toast("Audio upload failed");
   toast(`✅ Scene ${sceneId} human voice locked!`);
-  runPart1Audio(false);
+  if (document.getElementById("wizardModal")?.style.display === "flex") renderWizardStep();
 }
 
 async function runPart2Visuals(force = false) {
   if (!state.selectedId) return toast("Pehle koi video project select ya create karein!");
   const btn = document.getElementById("btnPart2Visuals");
-  const grid = document.getElementById("part2VisualGrid");
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading Part 2 Visuals..."; }
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Starting Visuals..."; }
   try {
     const r = await fetch(`/api/projects/${state.selectedId}/part2/visuals`, {
       method: "POST",
@@ -1426,21 +1473,13 @@ async function runPart2Visuals(force = false) {
     });
     const d = await r.json();
     if (!r.ok) return toast(d.error || "Part 2 visuals failed");
-    const items = d.visual_scenes || [];
-    grid.style.display = "grid";
-    grid.innerHTML = items.map(it => `
-      <div style="background:#FFF;border:1px solid var(--border);border-radius:8px;padding:6px;font-size:11.5px;display:flex;flex-direction:column;gap:4px">
-        <b>Scene ${it.scene_id}</b>
-        ${it.is_video
-          ? `<video muted loop autoplay playsinline style="width:100%;height:105px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}"></video>`
-          : `<img style="width:100%;height:105px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}" alt="Scene ${it.scene_id}" />`}
-        <div style="color:#475569;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(it.title)}">${esc(it.title)}</div>
-        <label class="btn" style="padding:3px 6px;font-size:11px;margin:0;text-align:center;cursor:pointer">⬆️ Replace Visual<input type="file" accept="image/*,video/*" style="display:none" onchange="uploadPart2Visual(${it.scene_id}, this)" /></label>
-      </div>
-    `).join("");
-    toast("🖼️ Part 2 Visuals ready! Kisi bhi scene ko 1-click replace kar sakte hain.");
+    toast("🖼️ Scene visuals prep started! Live progress & ETA dikh raha hai.");
+    await loadAll(false);
+    if (document.getElementById("wizardModal")?.style.display === "flex") {
+      await renderWizardStep();
+    }
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "2️⃣ Part 2: Preview Scene Visuals"; }
+    if (btn) { btn.disabled = false; btn.textContent = "🖼️ Preview Scene Visuals"; }
   }
 }
 
@@ -1452,7 +1491,253 @@ async function uploadPart2Visual(sceneId, inputEl) {
   const r = await fetch(`/api/projects/${state.selectedId}/part2/visual/${sceneId}/upload`, { method: "POST", body: fd });
   if (!r.ok) return toast("Visual upload failed");
   toast(`✅ Scene ${sceneId} visual locked!`);
-  runPart2Visuals(false);
+  if (document.getElementById("wizardModal")?.style.display === "flex") renderWizardStep();
+}
+
+// ---------------------------------------------------------------------------
+// Focused 4-Step Pop-up Wizard + Per-Scene Hindi Voice Typing + Live Progress
+// ---------------------------------------------------------------------------
+let _wizStep = 1;
+let _wizPollTimer = null;
+let _sceneRec = null;
+let _sceneRecTargetId = null;
+
+function openWizardModal(forcedStep = null) {
+  if (!state.selectedId) return toast("Pehle koi video project select ya create karein!");
+  const p = state.projects.find(x => x.id === state.selectedId);
+  if (!p) return;
+  if (forcedStep) {
+    _wizStep = forcedStep;
+  } else {
+    const g1 = Boolean(Number(p.script_approved || 0));
+    const g2 = Boolean(Number(p.audio_approved || 0));
+    const g3 = Boolean(Number(p.visuals_approved || 0));
+    _wizStep = !g1 ? 1 : (!g2 ? 2 : (!g3 ? 3 : 4));
+  }
+  const modal = document.getElementById("wizardModal");
+  if (modal) modal.style.display = "flex";
+  renderWizardStep();
+  if (_wizPollTimer) clearInterval(_wizPollTimer);
+  _wizPollTimer = setInterval(async () => {
+    const m = document.getElementById("wizardModal");
+    if (!m || m.style.display !== "flex") return;
+    const cur = state.projects.find(x => x.id === state.selectedId);
+    if (cur && (cur.status === "Processing" || cur.status === "Queued")) {
+      await loadAll(false);
+      await renderWizardStep();
+    }
+  }, 2000);
+}
+
+function closeWizardModal() {
+  const modal = document.getElementById("wizardModal");
+  if (modal) modal.style.display = "none";
+  if (_wizPollTimer) { clearInterval(_wizPollTimer); _wizPollTimer = null; }
+  if (_sceneRec) { try { _sceneRec.stop(); } catch (_) {} _sceneRec = null; }
+}
+
+function setWizardStep(step) {
+  _wizStep = step;
+  renderWizardStep();
+}
+
+function toggleHindiSceneMic(sceneId) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return toast("⚠️ Hindi bol kar likhne ke liye Chrome ya Edge use karein.");
+  const ta = document.getElementById(`wizNarr_${sceneId}`);
+  const btn = document.getElementById(`wizMicBtn_${sceneId}`);
+  if (!ta) return;
+
+  if (_sceneRec && _sceneRecTargetId === sceneId) {
+    try { _sceneRec.stop(); } catch (_) {}
+    _sceneRec = null; _sceneRecTargetId = null;
+    if (btn) { btn.textContent = "🎙️ बोल कर लिखें"; btn.style.background = "#ECFDF5"; btn.style.color = "#065F46"; }
+    return;
+  }
+  if (_sceneRec) { try { _sceneRec.stop(); } catch (_) {} }
+
+  let baseTxt = ta.value.trim() ? (ta.value.trim() + " ") : "";
+  const rec = new SR();
+  rec.lang = "hi-IN";
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.onstart = () => {
+    _sceneRec = rec; _sceneRecTargetId = sceneId;
+    if (btn) { btn.textContent = "🔴 रुकें (Stop)"; btn.style.background = "#FEE2E2"; btn.style.color = "#991B1B"; }
+    toast(`🎙️ Scene ${sceneId} ke liye Hindi me bolein — seedha Devanagari me type hoga!`);
+  };
+  rec.onresult = (ev) => {
+    let interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const t = ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) baseTxt += t + " ";
+      else interim += t;
+    }
+    ta.value = (baseTxt + interim).trim();
+  };
+  rec.onend = () => {
+    if (_sceneRecTargetId === sceneId) { _sceneRec = null; _sceneRecTargetId = null; }
+    if (btn) { btn.textContent = "🎙️ बोल कर लिखें"; btn.style.background = "#ECFDF5"; btn.style.color = "#065F46"; }
+  };
+  rec.start();
+}
+
+function _wizProgressHtml(p) {
+  const isBusy = p.status === "Processing" || p.status === "Queued";
+  if (!isBusy) return "";
+  const pct = Number(p.progress_pct || 0);
+  const elTxt = Number(p.elapsed_seconds || 0) > 0 ? `Elapsed: ${fmtDur(p.elapsed_seconds)} · ` : "";
+  return `
+    <div style="background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:12px;padding:12px;margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#1E3A8A">
+        <span>⏳ ${esc(p.progress || "Working...")}</span>
+        <span>${pct}% · ⏱️ ${elTxt}${fmtEta(p.eta_seconds, p.status)}</span>
+      </div>
+      <div class="prog-track" style="margin-top:8px"><div class="prog-fill" style="width:${Math.max(6, pct)}%"></div></div>
+    </div>`;
+}
+
+async function renderWizardStep() {
+  if (!state.selectedId) return;
+  const r = await fetch(`/api/projects/${state.selectedId}/part-media`);
+  if (!r.ok) return;
+  const data = await r.json();
+  const p = data.project;
+  const audioScenes = data.audio_scenes || [];
+  const visualScenes = data.visual_scenes || [];
+  const g1 = Boolean(Number(p.script_approved || 0));
+  const g2 = Boolean(Number(p.audio_approved || 0));
+  const g3 = Boolean(Number(p.visuals_approved || 0));
+  const isBusy = p.status === "Processing" || p.status === "Queued";
+
+  document.getElementById("wizTitle").textContent = `🎬 #${p.id} · ${p.topic}`;
+  const pills = [
+    ["wp1", 1, g1, "1️⃣ Script"],
+    ["wp2", 2, g2, "2️⃣ Audio"],
+    ["wp3", 3, g3, "3️⃣ Visuals"],
+    ["wp4", 4, Boolean(p.video_path), "4️⃣ 480p / HD Video"],
+  ];
+  for (const [id, num, done, label] of pills) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.className = "wiz-pill" + (_wizStep === num ? " active" : (done ? " done" : ""));
+    el.textContent = done ? `${label} ✅` : label;
+  }
+
+  const body = document.getElementById("wizBody");
+  const foot = document.getElementById("wizFoot");
+  const scenes = (p.storyboard_json && p.storyboard_json.scenes) ? p.storyboard_json.scenes : [];
+
+  if (_wizStep === 1) {
+    // STEP 1: SCRIPT REVIEW WITH PER-SCENE HINDI VOICE TYPING
+    body.innerHTML = _wizProgressHtml(p) + `
+      <div style="font-size:13px;color:#475569;margin-bottom:10px">Har scene ki Hindi script padh lein. Kuch badalna ho toh seedha <b>🎙️ बोल कर लिखें</b> dabakar Hindi me bolein — type karne ki zaroorat nahi!</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        ${scenes.map((sc, i) => {
+          const sid = sc.id || (i + 1);
+          return `
+            <div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:#F8FAFC">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+                <b style="font-size:12.5px;color:#0F172A">Scene ${sid} · ${esc(sc.chapter_title || "")}</b>
+                <div style="display:flex;gap:6px">
+                  <button type="button" id="wizMicBtn_${sid}" class="btn" style="padding:4px 10px;font-size:11.5px;background:#ECFDF5;border-color:#10B981;color:#065F46;font-weight:700" onclick="toggleHindiSceneMic(${sid})">🎙️ बोल कर लिखें</button>
+                  <button type="button" class="btn" style="padding:4px 8px;font-size:11px" onclick="document.getElementById('wizNarr_${sid}').value=''">Clear</button>
+                </div>
+              </div>
+              <textarea id="wizNarr_${sid}" class="wiz-narr" data-sid="${sid}" style="min-height:66px;margin:0;font-size:13.5px;line-height:1.5">${esc(sc.narration || "")}</textarea>
+            </div>`;
+        }).join("")}
+      </div>`;
+    foot.innerHTML = `
+      <span style="font-size:12px;color:#475569">${g1 ? "✅ Script Approved" : "Step 1 of 4 · Script approve hone par Audio unlock hoga"}</span>
+      <button class="btn btn-emerald" onclick="wizApproveScriptAndNext()">✅ Approve Script &amp; Next (Audio) →</button>`;
+  } else if (_wizStep === 2) {
+    // STEP 2: AUDIO GENERATION + LIVE PROGRESS BAR + LISTEN / UPLOAD
+    body.innerHTML = _wizProgressHtml(p) + (!g1 ? `<div style="padding:18px;text-align:center;color:#991B1B;font-weight:700">🔒 Pehle Step 1 (Script) Approve karein!</div>` : `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <span style="font-size:13px;color:#475569">Har scene ka audio sun kar verify karein (ya apni recorded voice upload karein).</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary" onclick="runPart1Audio(false)" ${isBusy ? "disabled" : ""}>🎙️ Generate Audio</button>
+          <button class="btn" onclick="runPart1Audio(true)" ${isBusy ? "disabled" : ""}>↻ Regenerate All</button>
+        </div>
+      </div>
+      ${audioScenes.length ? `<div style="display:flex;flex-direction:column;gap:8px">${audioScenes.map(it => `
+        <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
+            <b>Scene ${it.scene_id}: ${esc(it.title)} (${it.duration_sec}s)</b>
+            <label class="btn" style="padding:3px 8px;font-size:11px;margin:0;cursor:pointer">⬆️ Upload Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadPart1Audio(${it.scene_id}, this)" /></label>
+          </div>
+          <audio controls style="width:100%;height:34px" src="${it.audio_url}?t=${Date.now()}"></audio>
+        </div>`).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎙️ Audio ban raha hai — upar live progress aur time dikh raha hai..." : "Click '🎙️ Generate Audio' to create voiceovers."}</div>`}`);
+    foot.innerHTML = `
+      <button class="btn" onclick="setWizardStep(1)">← Back to Script</button>
+      <button class="btn btn-emerald" onclick="wizApproveGateAndNext('audio', 3)" ${(!g1 || isBusy) ? "disabled" : ""}>✅ Approve Audio &amp; Next (Visuals) →</button>`;
+  } else if (_wizStep === 3) {
+    // STEP 3: SCENE VISUALS + LIVE PROGRESS BAR + 1-CLICK REPLACE
+    body.innerHTML = _wizProgressHtml(p) + (!g2 ? `<div style="padding:18px;text-align:center;color:#991B1B;font-weight:700">🔒 Pehle Step 2 (Audio) Approve karein!</div>` : `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <span style="font-size:13px;color:#475569">Har scene ka visual check karein — kisi bhi scene par <b>⬆️ Replace</b> dabakar apni image/video laga sakte hain.</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary" onclick="runPart2Visuals(false)" ${isBusy ? "disabled" : ""}>🖼️ Generate Visuals</button>
+          <button class="btn" onclick="runPart2Visuals(true)" ${isBusy ? "disabled" : ""}>↻ Regenerate All</button>
+        </div>
+      </div>
+      ${visualScenes.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px">${visualScenes.map(it => `
+        <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:8px;font-size:12px;display:flex;flex-direction:column;gap:6px">
+          <b>Scene ${it.scene_id}</b>
+          ${it.is_video
+            ? `<video muted loop autoplay playsinline style="width:100%;height:115px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}"></video>`
+            : `<img style="width:100%;height:115px;object-fit:cover;border-radius:6px" src="${it.visual_url}?t=${Date.now()}" alt="Scene ${it.scene_id}" />`}
+          <label class="btn" style="padding:4px 6px;font-size:11px;margin:0;text-align:center;cursor:pointer">⬆️ Replace Visual<input type="file" accept="image/*,video/*" style="display:none" onchange="uploadPart2Visual(${it.scene_id}, this)" /></label>
+        </div>`).join("")}</div>` : `<div style="padding:20px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🖼️ Visuals taiyaar ho rahe hain — upar live progress dikh raha hai..." : "Click '🖼️ Generate Visuals' to preview every scene."}</div>`}`);
+    foot.innerHTML = `
+      <button class="btn" onclick="setWizardStep(2)">← Back to Audio</button>
+      <button class="btn btn-emerald" onclick="wizApproveGateAndNext('visuals', 4)" ${(!g2 || isBusy) ? "disabled" : ""}>✅ Approve Visuals &amp; Next (Compile) →</button>`;
+  } else {
+    // STEP 4: COMPILE 480P FIRST -> EXPORT 720P / 1080P MASTER
+    body.innerHTML = _wizProgressHtml(p) + (!g3 ? `<div style="padding:18px;text-align:center;color:#991B1B;font-weight:700">🔒 Pehle Step 3 (Visuals) Approve karein!</div>` : `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <button class="btn btn-primary" onclick="runPart3Assemble('preview')" ${isBusy ? "disabled" : ""}>🎬 Compile 480p Fast Preview</button>
+        <button class="btn" onclick="runPart3Assemble('hd720')" ${(!p.video_path || isBusy) ? "disabled" : ""}>✨ Export 720p HD</button>
+        <button class="btn btn-emerald" onclick="runPart3Assemble('hd1080')" ${(!p.video_path || isBusy) ? "disabled" : ""}>🏆 Export 1080p Full HD</button>
+      </div>
+      ${p.video_path ? `<video controls style="width:100%;max-height:360px;border-radius:12px;background:#000" src="/media/${p.id}/video?t=${Date.now()}"></video>` : `<div style="padding:24px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:10px">${isBusy ? "🎬 480p Fast Preview compile ho raha hai — upar live progress aur remaining time dikh raha hai..." : "Pehle '🎬 Compile 480p Fast Preview' dabaiye, dekh kar OK lage toh 720p ya 1080p export karein."}</div>`}`);
+    foot.innerHTML = `
+      <button class="btn" onclick="setWizardStep(3)">← Back to Visuals</button>
+      <button class="btn" onclick="closeWizardModal()">Done / Close</button>`;
+  }
+}
+
+async function wizApproveScriptAndNext() {
+  if (!state.selectedId) return;
+  const edits = [];
+  document.querySelectorAll(".wiz-narr").forEach(el => {
+    edits.push({ id: Number(el.dataset.sid), narration: el.value });
+  });
+  const r = await fetch(`/api/projects/${state.selectedId}/gates`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ gate: "script", approved: true, scenes: edits }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Script approval failed");
+  toast("✅ Script Approved! Ab Step 2: Audio generate karein.");
+  await loadAll(false);
+  setWizardStep(2);
+}
+
+async function wizApproveGateAndNext(gate, nextStep) {
+  if (!state.selectedId) return;
+  const r = await fetch(`/api/projects/${state.selectedId}/gates`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ gate, approved: true }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Approval failed");
+  toast(`✅ ${gate.toUpperCase()} Approved!`);
+  await loadAll(false);
+  setWizardStep(nextStep);
 }
 
 async function runShreeResearch() {
