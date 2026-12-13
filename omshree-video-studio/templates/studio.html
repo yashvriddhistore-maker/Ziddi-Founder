@@ -453,16 +453,19 @@
                   <input id="inGranth" value="" />
                 </div>
                 <div>
-                  <label>Narrator Voice Engine</label>
-                  <select id="inVoiceMode">
-                    {% if local_clone_available %}
-                    <option value="cloned" selected>🎙️ My Cloned Voice — Rahul Vats (Local PC)</option>
-                    <option value="fast">⚡ Fast Neural Voice</option>
-                    {% else %}
-                    <option value="fast" selected>⚡ Fast Neural Voice</option>
-                    <option value="cloned">🎙️ My Cloned Voice (Local PC)</option>
-                    {% endif %}
-                  </select>
+                  <label>Narrator Voice Sample</label>
+                  <div style="display:flex;gap:6px;align-items:center">
+                    <select id="inVoiceMode" style="flex:1">
+                      {% if local_clone_available %}
+                      <option value="cloned" selected>🎙️ Rahul Vats (Default Cloned Voice)</option>
+                      <option value="fast">⚡ Fast Neural Voice</option>
+                      {% else %}
+                      <option value="fast" selected>⚡ Fast Neural Voice</option>
+                      <option value="cloned">🎙️ Rahul Vats (Local PC)</option>
+                      {% endif %}
+                    </select>
+                    <label class="btn" style="padding:7px 9px;font-size:11.5px;margin:0;cursor:pointer;white-space:nowrap" title="Upload male/female voice sample (.wav/.mp3)">➕ Voice<input type="file" accept="audio/*" style="display:none" onchange="uploadNewVoiceSample(this)" /></label>
+                  </div>
                 </div>
               </div>
 
@@ -993,6 +996,9 @@ function renderSelected() {
           <div class="prog-wrap">
             <div class="prog-head"><span>Progress: ${pct}%</span><span>⏱️ ${elapsedTxt}${fmtEta(p.eta_seconds, p.status)}</span></div>
             <div class="prog-track"><div class="prog-fill" style="width:${Math.max(6, pct)}%"></div></div>
+            <div style="margin-top:8px;text-align:right">
+              <button class="btn btn-rose" style="padding:5px 12px;font-size:12px" onclick="cancelActiveExport(${p.id})">🛑 Stop / Cancel Export</button>
+            </div>
           </div>` : ""}
       </div>`;
     document.getElementById("finalControls").style.display = "none";
@@ -1625,12 +1631,61 @@ function _wizProgressHtml(p) {
   const elTxt = Number(p.elapsed_seconds || 0) > 0 ? `Elapsed: ${fmtDur(p.elapsed_seconds)} · ` : "";
   return `
     <div style="background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:12px;padding:12px;margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#1E3A8A">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#1E3A8A;flex-wrap:wrap">
         <span>⏳ ${esc(p.progress || "Working...")}</span>
         <span>${pct}% · ⏱️ ${elTxt}${fmtEta(p.eta_seconds, p.status)}</span>
       </div>
       <div class="prog-track" style="margin-top:8px"><div class="prog-fill" style="width:${Math.max(6, pct)}%"></div></div>
+      <div style="margin-top:8px;text-align:right">
+        <button class="btn btn-rose" style="padding:5px 12px;font-size:12px" onclick="cancelActiveExport(${p.id})">🛑 Stop / Cancel</button>
+      </div>
     </div>`;
+}
+
+async function cancelActiveExport(pid) {
+  const id = pid || state.selectedId;
+  if (!id) return;
+  const r = await fetch(`/api/projects/${id}/cancel`, { method: "POST" });
+  if (!r.ok) return toast("Could not cancel export");
+  toast("🛑 Export stopped!");
+  await loadAll(false);
+  if (document.getElementById("wizardModal")?.style.display === "flex") renderWizardStep();
+}
+
+async function loadVoiceSamples() {
+  try {
+    const r = await fetch("/api/voices");
+    if (!r.ok) return;
+    const d = await r.json();
+    const sel = document.getElementById("inVoiceMode");
+    if (!sel) return;
+    const cur = sel.value;
+    const opts = [];
+    for (const v of (d.voices || [])) {
+      opts.push(`<option value="${esc(v.key)}">${esc(v.label)}</option>`);
+    }
+    opts.push(`<option value="fast">⚡ Fast Neural Voice</option>`);
+    sel.innerHTML = opts.join("");
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } catch (_) {}
+}
+
+async function uploadNewVoiceSample(inputEl) {
+  const file = inputEl.files && inputEl.files[0];
+  if (!file) return;
+  const name = window.prompt("Is voice sample ka naam likhein (jaise: Female Guide, Pandit 2, Rahul Calm):", file.name.replace(/\.[^.]+$/, ""));
+  if (!name) { inputEl.value = ""; return; }
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("name", name.trim());
+  const r = await fetch("/api/voices/upload", { method: "POST", body: fd });
+  const d = await r.json();
+  inputEl.value = "";
+  if (!r.ok) return toast(d.error || "Voice upload failed");
+  await loadVoiceSamples();
+  const sel = document.getElementById("inVoiceMode");
+  if (sel && d.voice_key) sel.value = d.voice_key;
+  toast(`🎙️ Voice sample '${name}' add ho gaya! Ab kisi bhi video me select kar sakte hain.`);
 }
 
 async function renderWizardStep() {
@@ -2043,6 +2098,7 @@ async function restoreFromBrowserBackup() {
 }
 
 initServerSwitcher();
+loadVoiceSamples();
 setInterval(() => { if (state.projects.some(p => p.status === "Processing" || p.status === "Queued")) loadAll(false); }, 2500);
 loadAll(true);
 </script>

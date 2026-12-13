@@ -13,11 +13,44 @@ _MODEL_CACHE = None
 _MODEL_NAME = "tts_models/multilingual/multi-dataset/xtts_v2"
 
 
+VOICES_DIR = ROOT_DIR / "assets" / "narrator" / "voices"
+
+
 def get_reference_wav() -> Path:
     ref = ROOT_DIR / "assets" / "narrator" / "voice_sample_ref.wav"
     if ref.exists():
         return ref
     raise FileNotFoundError(f"Narrator voice reference WAV not found: {ref}")
+
+
+def list_voice_samples() -> List[dict]:
+    """List default Rahul Vats voice + any custom male/female voice samples in assets/narrator/voices/."""
+    items: List[dict] = []
+    default_ref = ROOT_DIR / "assets" / "narrator" / "voice_sample_ref.wav"
+    if default_ref.exists():
+        items.append({"key": "cloned", "label": "🎙️ Rahul Vats (Default Cloned Voice)", "path": str(default_ref)})
+    if VOICES_DIR.exists():
+        for wav in sorted(VOICES_DIR.glob("*.wav")):
+            if wav.stat().st_size > 2000:
+                nice = wav.stem.replace("_", " ").replace("-", " ").title()
+                items.append({"key": f"voice:{wav.stem}", "label": f"🎙️ {nice} (Cloned Sample)", "path": str(wav)})
+    return items
+
+
+def resolve_voice_sample(voice_mode: str) -> Optional[Path]:
+    """Resolve voice_mode ('cloned' or 'voice:<stem>') to its reference .wav path."""
+    vm = (voice_mode or "").strip()
+    if vm.startswith("voice:"):
+        stem = Path(vm.split(":", 1)[1]).stem
+        cand = VOICES_DIR / f"{stem}.wav"
+        if cand.exists():
+            return cand
+    if vm == "cloned":
+        try:
+            return get_reference_wav()
+        except FileNotFoundError:
+            pass
+    return None
 
 
 def is_local_clone_available() -> bool:
@@ -181,18 +214,35 @@ def synthesize_cloned_speech(
     chunks = _split_sentences(clean_text, max_chars=120)
 
     sr = 24000
-    pause = np.zeros(int(sr * 0.25), dtype=np.float32)
     segments = []
     for idx, chunk in enumerate(chunks):
-        wav = tts.tts(
-            text=chunk,
-            speaker_wav=str(ref),
-            language=lang_code,
-            speed=speed,
-        )
-        segments.append(np.asarray(wav, dtype=np.float32))
+        # Expressive pacing & natural pause variation (fixes flat monotone delivery!)
+        c_low = chunk.lower()
+        if chunk.endswith("?") or "क्या " in chunk or "क्यों " in chunk:
+            c_speed, pause_sec = min(1.06, speed + 0.06), 0.55
+        elif any(k in chunk for k in ("ध्यान रखें", "याद रखें", "सबसे ", "असली ", "कभी ")) or chunk.endswith("!"):
+            c_speed, pause_sec = max(0.88, speed - 0.07), 0.62
+        elif len(chunk) < 48:
+            c_speed, pause_sec = min(1.04, speed + 0.04), 0.42
+        else:
+            c_speed = max(0.92, speed - 0.03) if (idx % 2 == 0) else min(1.02, speed + 0.02)
+            pause_sec = 0.36
+
+        try:
+            wav = tts.tts(
+                text=chunk,
+                speaker_wav=str(ref),
+                language=lang_code,
+                speed=c_speed,
+            )
+            segments.append(np.asarray(wav, dtype=np.float32))
+        except Exception:
+            # Safe sub-chunk retry so a single long sentence NEVER causes a silent voice switch!
+            for sub in _split_sentences(chunk, max_chars=70):
+                wav = tts.tts(text=sub, speaker_wav=str(ref), language=lang_code, speed=c_speed)
+                segments.append(np.asarray(wav, dtype=np.float32))
         if idx < len(chunks) - 1:
-            segments.append(pause)
+            segments.append(np.zeros(int(sr * pause_sec), dtype=np.float32))
 
     combined = np.concatenate(segments) if segments else np.zeros(sr, dtype=np.float32)
     out_wav.parent.mkdir(parents=True, exist_ok=True)

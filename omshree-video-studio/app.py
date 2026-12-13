@@ -27,9 +27,14 @@ from engine.aida_planner import (
     generate_storyboard,
     slugify,
 )
-from engine.audio_vfx_assembler import _is_low_ram_cloud, assemble_video_and_thumbnail
+from engine.audio_vfx_assembler import (
+    _is_low_ram_cloud,
+    assemble_video_and_thumbnail,
+    clear_cancel_render,
+    request_cancel_render,
+)
 from engine.kaizen_agent import apply_scene_updates_to_storyboard, run_kaizen_agent_turn
-from engine.local_voice_clone import is_local_clone_available
+from engine.local_voice_clone import VOICES_DIR, is_local_clone_available, list_voice_samples
 from engine.media_engine import generate_visuals, generate_voiceovers
 from engine.poster import post_approved_project, posting_readiness
 from engine.proofreader import run_proofread
@@ -243,6 +248,7 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
         p = _run_plan_stages(project_id)
 
     was_approved = p.get("approval_decision") == "OK"
+    clear_cancel_render(project_id)
     fmt_key = p.get("format_key", "detailed")
     q_label = _quality_label(quality)
     baseline_est = float(_est_total_sec(fmt_key, quality=quality))
@@ -311,7 +317,7 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
 
         topic_hint = f"{p.get('topic', '')} {p.get('item_focus', '')} {p.get('origin_context', '')}"
         image_paths = generate_visuals(
-            scenes, work / "images", p["format_key"], cfg, offline_mode=offline_mode, topic_hint=topic_hint, progress_cb=_on_vis
+            scenes, work / "images", p["format_key"], cfg, offline_mode=offline_mode, topic_hint=topic_hint, progress_cb=_on_vis, cta_url=p.get("cta_url") or ""
         )
 
         for sc, (_, dur) in zip(scenes, audio_items):
@@ -348,7 +354,7 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
             _report_progress(pct, msg, s6_frac=f_clamped)
 
         assembled = assemble_video_and_thumbnail(
-            sb, image_paths, audio_items, p["format_key"], out_dir, cfg, quality=quality, progress_cb=_on_asm
+            sb, image_paths, audio_items, p["format_key"], out_dir, cfg, quality=quality, progress_cb=_on_asm, project_id=project_id
         )
         meta_text = build_metadata_text(sb, cfg, chapter_timestamps=assembled["chapters"])
         (out_dir / "youtube_metadata.txt").write_text(meta_text, encoding="utf-8")
@@ -399,6 +405,9 @@ def _run_render_and_proofread(project_id: int, offline_mode: bool = False, quali
             )
         return db.get_project(project_id)  # type: ignore[return-value]
     except Exception as exc:
+        if "CANCELLED_BY_USER" in str(exc):
+            db.update_project(project_id, status="Draft", progress="⏹️ Export cancelled by user", progress_pct=0, eta_seconds=0, error="")
+            return db.get_project(project_id)  # type: ignore[return-value]
         db.update_project(project_id, status="Failed", progress="Failed", progress_pct=0, eta_seconds=0, error=str(exc))
         raise
 
@@ -481,7 +490,8 @@ def api_create_project():
 
     fmt = payload.get("format_key") if payload.get("format_key") in VIDEO_FORMATS else "detailed"
     default_v = "cloned" if is_local_clone_available() else "fast"
-    v_mode = payload.get("voice_mode") if payload.get("voice_mode") in ("fast", "cloned") else default_v
+    raw_vm = str(payload.get("voice_mode") or "").strip()
+    v_mode = raw_vm if (raw_vm in ("fast", "cloned") or raw_vm.startswith("voice:")) else default_v
     slug = slugify(payload.get("slug") or topic)
     pid = db.create_project(
         {
@@ -605,6 +615,51 @@ def _project_work_dir(p: Dict[str, Any], cfg: AppConfig) -> tuple[Path, Path]:
 @app.route("/api/brand-bible", methods=["GET"])
 def api_brand_bible():
     return jsonify({"brand_bible": BRAND_BIBLE})
+
+
+@app.route("/api/projects/<int:pid>/cancel", methods=["POST"])
+def api_cancel_render(pid: int):
+    """Immediately stop/cancel an active export or background step."""
+    p = db.get_project(pid)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    killed = request_cancel_render(pid)
+    db.update_project(pid, status="Draft", progress="⏹️ Export stopped by user", progress_pct=0, eta_seconds=0, error="")
+    return jsonify({"ok": True, "terminated_ffmpeg": killed, "project": db.get_project(pid)})
+
+
+@app.route("/api/voices", methods=["GET"])
+def api_list_voices():
+    """Return all available offline cloned voice samples + fast neural fallback."""
+    samples = list_voice_samples() if is_local_clone_available() else []
+    return jsonify({"clone_available": is_local_clone_available(), "voices": samples})
+
+
+@app.route("/api/voices/upload", methods=["POST"])
+def api_upload_voice_sample():
+    """Upload a new male/female reference voice sample (.wav/.mp3/.m4a) for offline XTTS-v2 cloning."""
+    import re as _re
+    import subprocess
+
+    f = request.files.get("file")
+    label = (request.form.get("name") or "").strip()
+    if not f or not f.filename:
+        return jsonify({"error": "Please select a voice sample audio file (.wav/.mp3/.m4a)"}), 400
+    stem = _re.sub(r"[^a-zA-Z0-9_-]+", "_", label or Path(f.filename).stem).strip("_").lower()[:36] or f"voice_{int(time.time())}"
+    VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    raw_p = VOICES_DIR / f"_tmp_{stem}{Path(f.filename).suffix or '.wav'}"
+    out_wav = VOICES_DIR / f"{stem}.wav"
+    f.save(str(raw_p))
+
+    ffmpeg = find_ffmpeg()
+    proc = subprocess.run(
+        [ffmpeg, "-y", "-i", str(raw_p), "-ar", "24000", "-ac", "1", str(out_wav)],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore",
+    )
+    raw_p.unlink(missing_ok=True)
+    if proc.returncode != 0 or not out_wav.exists():
+        return jsonify({"error": "Could not convert voice sample audio file"}), 400
+    return jsonify({"ok": True, "voice_key": f"voice:{stem}", "voices": list_voice_samples()})
 
 
 @app.route("/api/research-topic", methods=["POST"])
@@ -939,7 +994,7 @@ def api_part2_visuals(pid: int):
 
             shuffle_seed = int(time.time()) if force else 0
             generate_visuals(
-                scenes, img_dir, p["format_key"], cfg, offline_mode=False, topic_hint=topic_hint, progress_cb=_on_vis, shuffle_seed=shuffle_seed
+                scenes, img_dir, p["format_key"], cfg, offline_mode=False, topic_hint=topic_hint, progress_cb=_on_vis, shuffle_seed=shuffle_seed, cta_url=p.get("cta_url") or ""
             )
             db.update_project(
                 pid,

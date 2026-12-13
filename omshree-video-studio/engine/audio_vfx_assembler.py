@@ -34,10 +34,55 @@ def _is_low_ram_cloud() -> bool:
     return False
 
 
-def _run_ff(cmd: List[str], cwd: Path | None = None) -> None:
-    proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8", errors="ignore")
+# Active FFmpeg process registry so user can immediately Stop/Cancel an in-progress export
+_ACTIVE_PROCS: Dict[int, subprocess.Popen] = {}
+_CANCEL_REQUESTED: set[int] = set()
+
+
+def request_cancel_render(project_id: int) -> bool:
+    """Signal cancellation and immediately terminate any running FFmpeg process for project_id."""
+    _CANCEL_REQUESTED.add(project_id)
+    proc = _ACTIVE_PROCS.get(project_id)
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        return True
+    return False
+
+
+def clear_cancel_render(project_id: int) -> None:
+    _CANCEL_REQUESTED.discard(project_id)
+
+
+def is_render_cancelled(project_id: int) -> bool:
+    return project_id in _CANCEL_REQUESTED
+
+
+def _run_ff(cmd: List[str], cwd: Path | None = None, project_id: int = 0) -> None:
+    if project_id and is_render_cancelled(project_id):
+        raise RuntimeError("CANCELLED_BY_USER")
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="ignore",
+    )
+    if project_id:
+        _ACTIVE_PROCS[project_id] = proc
+    try:
+        _, err = proc.communicate()
+    finally:
+        if project_id and _ACTIVE_PROCS.get(project_id) is proc:
+            _ACTIVE_PROCS.pop(project_id, None)
+    if project_id and is_render_cancelled(project_id):
+        raise RuntimeError("CANCELLED_BY_USER")
     if proc.returncode != 0:
-        tail = "\n".join(proc.stderr.splitlines()[-20:])
+        tail = "\n".join((err or "").splitlines()[-20:])
         raise RuntimeError(f"FFmpeg error:\n{tail}")
 
 
@@ -46,10 +91,13 @@ def _run_ff_with_progress(
     total_dur_sec: float,
     on_tick: Optional[Callable[[float, float, float], None]] = None,
     cwd: Path | None = None,
+    project_id: int = 0,
 ) -> None:
     """Run FFmpeg with -progress pipe:1 so long passes report real encoded seconds & true live ETA."""
+    if project_id and is_render_cancelled(project_id):
+        raise RuntimeError("CANCELLED_BY_USER")
     if not on_tick or total_dur_sec <= 0.5:
-        _run_ff(cmd, cwd=cwd)
+        _run_ff(cmd, cwd=cwd, project_id=project_id)
         return
     # Inject -progress pipe:1 -nostats right after ffmpeg binary
     full_cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
@@ -63,24 +111,35 @@ def _run_ff_with_progress(
         errors="ignore",
         bufsize=1,
     )
+    if project_id:
+        _ACTIVE_PROCS[project_id] = proc
     t0 = time.monotonic()
     last_emit = 0.0
     assert proc.stdout is not None
-    for raw_line in proc.stdout:
-        line = raw_line.strip()
-        if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-            val_s = line.split("=", 1)[1].strip()
-            if val_s.isdigit():
-                enc_sec = int(val_s) / 1_000_000.0
-                now_m = time.monotonic()
-                if now_m - last_emit >= 2.0 and enc_sec > 0.2:
-                    last_emit = now_m
-                    elapsed = max(0.5, now_m - t0)
-                    frac = max(0.01, min(0.99, enc_sec / total_dur_sec))
-                    speed_x = enc_sec / elapsed
-                    rem_sec = max(2.0, ((total_dur_sec - enc_sec) / max(0.05, speed_x)) * 1.15)
-                    on_tick(frac, rem_sec, speed_x)
-    _, err = proc.communicate()
+    try:
+        for raw_line in proc.stdout:
+            if project_id and is_render_cancelled(project_id):
+                proc.terminate()
+                break
+            line = raw_line.strip()
+            if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                val_s = line.split("=", 1)[1].strip()
+                if val_s.isdigit():
+                    enc_sec = int(val_s) / 1_000_000.0
+                    now_m = time.monotonic()
+                    if now_m - last_emit >= 2.0 and enc_sec > 0.2:
+                        last_emit = now_m
+                        elapsed = max(0.5, now_m - t0)
+                        frac = max(0.01, min(0.99, enc_sec / total_dur_sec))
+                        speed_x = enc_sec / elapsed
+                        rem_sec = max(2.0, ((total_dur_sec - enc_sec) / max(0.05, speed_x)) * 1.15)
+                        on_tick(frac, rem_sec, speed_x)
+        _, err = proc.communicate()
+    finally:
+        if project_id and _ACTIVE_PROCS.get(project_id) is proc:
+            _ACTIVE_PROCS.pop(project_id, None)
+    if project_id and is_render_cancelled(project_id):
+        raise RuntimeError("CANCELLED_BY_USER")
     if proc.returncode != 0:
         tail = "\n".join((err or "").splitlines()[-20:])
         raise RuntimeError(f"FFmpeg error:\n{tail}")
@@ -250,6 +309,7 @@ def assemble_video_and_thumbnail(
     cfg: AppConfig,
     quality: str = "preview",
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    project_id: int = 0,
 ) -> Dict[str, Any]:
     """Assemble video in fast 'preview' (480p concept review) or final 'hd1080' (1080p master) quality."""
     ffmpeg = find_ffmpeg()
@@ -299,21 +359,11 @@ def assemble_video_and_thumbnail(
     scenes = storyboard["scenes"]
     durations = [d for _, d in audio_items]
 
-    # 1. Render per-scene clips (real moving stock video + gently floating topic/narrator animated emblems)
+    # 1. Render per-scene clips cleanly (NO cheap floating center circle overlay!)
     clips: List[Path] = []
-    host_badge = None
-    if cfg.narrator.portrait_path.exists():
-        badge_sz = 92 if low_ram else (132 if quality == "preview" else (175 if h > w else 200))
-        host_badge = _circular_badge(cfg.narrator.portrait_path, work / f"_narrator_host_{badge_sz}.png", size=badge_sz)
-
-    # Prepare topic-matched floating animated medallions (e.g. Shree Yantra / Rudraksha / Pearl) for stock video overlays
-    from engine.media_engine import _pick_library_media
-
-    topic_hint = f"{storyboard.get('title', '')} {storyboard.get('topic', '')}"
-    emblem_sources = _pick_library_media(topic_hint, len(scenes))
-    emblem_sz = 160 if low_ram else (220 if quality == "preview" else 300)
-
     for idx, (scene, img_p, (aud_p, dur)) in enumerate(zip(scenes, image_paths, audio_items), start=1):
+        if project_id and is_render_cancelled(project_id):
+            raise RuntimeError("CANCELLED_BY_USER")
         cam = (scene.get("vfx_spec") or {}).get("camera_movement", "gentle_push_in_zoom")
         frames = max(fps, int(round(dur * fps)))
         is_video_asset = img_p.suffix.lower() in (".mp4", ".mov", ".webm")
@@ -335,63 +385,15 @@ def assemble_video_and_thumbnail(
             src_args = ["-loop", "1", "-framerate", str(fps), "-i", str(img_p)]
         clip_p = clips_dir / f"clip_{idx:02d}.mp4"
 
-        # Floating topic emblem on stock video scenes (subtle gentle float animation!)
-        float_emblem = None
-        if is_video_asset and use_vfx and (idx - 1) < len(emblem_sources):
-            esrc = emblem_sources[idx - 1]
-            if esrc.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
-                float_emblem = _circular_badge(esrc, work / f"_emblem_{idx:02d}_{emblem_sz}.png", size=emblem_sz)
-
-        if is_video_asset and float_emblem and scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
-            pad_x = 24 if quality == "preview" else 44
-            pad_y = (195 if h > w else 85) if quality == "preview" else (350 if h > w else 155)
-            em_y = int(h * 0.24) if h > w else int(h * 0.16)
-            _run_ff(
-                [
-                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p), "-i", str(float_emblem), "-i", str(host_badge),
-                    "-filter_complex",
-                    f"[0:v]{vf}[bg];"
-                    f"[bg][2:v]overlay=x='(W-w)/2+10*sin(2*PI*t/6.0)':y='{em_y}+14*cos(2*PI*t/4.4)'[mid];"
-                    f"[mid][3:v]overlay=x='{pad_x}':y='H-h-{pad_y}+5*sin(2*PI*t/5.0)'[outv]",
-                    "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
-                ]
-            )
-        elif is_video_asset and float_emblem:
-            em_y = int(h * 0.24) if h > w else int(h * 0.16)
-            _run_ff(
-                [
-                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p), "-i", str(float_emblem),
-                    "-filter_complex",
-                    f"[0:v]{vf}[bg];"
-                    f"[bg][2:v]overlay=x='(W-w)/2+12*sin(2*PI*t/6.0)':y='{em_y}+14*cos(2*PI*t/4.4)'[outv]",
-                    "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
-                ]
-            )
-        elif scene.get("visual_mode") == "ai_avatar_vfx" and host_badge:
-            pad_x = 24 if quality == "preview" else 44
-            pad_y = (195 if h > w else 85) if quality == "preview" else (350 if h > w else 155)
-            _run_ff(
-                [
-                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p), "-i", str(host_badge),
-                    "-filter_complex", f"[0:v]{vf}[bg];[bg][2:v]overlay={pad_x}:H-h-{pad_y}[outv]",
-                    "-map", "[outv]", "-map", "1:a", "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
-                ]
-            )
-        else:
-            _run_ff(
-                [
-                    ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p),
-                    "-vf", vf, "-t", f"{dur:.3f}",
-                    "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
-                ]
-            )
+        _run_ff(
+            [
+                ffmpeg, "-y", *threads, *src_args, "-i", str(aud_p),
+                "-vf", vf, "-t", f"{dur:.3f}",
+                "-c:v", "libx264", "-preset", preset, *tune, "-crf", crf, "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", a_br, "-ar", "44100", "-ac", "2", "-shortest", str(clip_p),
+            ],
+            project_id=project_id,
+        )
         clips.append(clip_p)
         if progress_cb:
             # Scene rendering covers 0.0 -> 0.65 of Stage 6
@@ -491,6 +493,7 @@ def assemble_video_and_thumbnail(
         total_dur_sec=total_video_dur,
         on_tick=_on_pass2_tick,
         cwd=work,
+        project_id=project_id,
     )
 
     if progress_cb:

@@ -173,14 +173,15 @@ def generate_voiceovers(
             continue
 
         src: Path | None = None
-        if voice_mode == "cloned":
+        if voice_mode == "cloned" or voice_mode.startswith("voice:"):
             if clone_wav.exists() and clone_wav.stat().st_size > 1000:
                 src = clone_wav
             else:
                 try:
-                    from engine.local_voice_clone import synthesize_cloned_speech
+                    from engine.local_voice_clone import resolve_voice_sample, synthesize_cloned_speech
 
-                    synthesize_cloned_speech(text=text, out_wav=clone_wav, language=language)
+                    spk_wav = resolve_voice_sample(voice_mode)
+                    synthesize_cloned_speech(text=text, out_wav=clone_wav, language=language, speaker_wav=spk_wav)
                     src = clone_wav
                 except Exception as exc:
                     print(f"[Voice] Local clone failed on scene {idx} ({exc}); falling back to neural voice.")
@@ -457,6 +458,70 @@ def _prepare_real_image(src_path: Path, out_path: Path, res: Tuple[int, int]) ->
         return False
 
 
+def _prepare_varied_product_frame(src_path: Path, out_path: Path, res: Tuple[int, int], style_idx: int = 0) -> bool:
+    """Create varied, high-trust editorial product frames (full-bleed, gold-bordered showcase card, or soft spotlight) — NEVER a cheap repeating circle!"""
+    try:
+        w, h = res
+        raw_im = Image.open(src_path).convert("RGB")
+        mode = style_idx % 3
+
+        if mode == 0:
+            # Style 0: Clean full-bleed cover with subtle warm contrast scrim at bottom
+            base = _fit_cover(raw_im, res).convert("RGBA")
+        elif mode == 1:
+            # Style 1: Deep blurred backdrop + crisp rounded antique-gold bordered showcase frame
+            bg = _fit_cover(raw_im, res).filter(ImageFilter.GaussianBlur(radius=max(18, min(w, h) // 36))).convert("RGBA")
+            dark = Image.new("RGBA", (w, h), (12, 16, 22, 165))
+            base = Image.alpha_composite(bg, dark)
+            # Fit product cleanly inside a generous rounded card (no harsh circle!)
+            card_w = int(w * (0.78 if h > w else 0.56))
+            card_h = int(h * (0.48 if h > w else 0.68))
+            card_im = _fit_cover(raw_im, (card_w, card_h)).convert("RGBA")
+            mask = Image.new("L", (card_w, card_h), 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, card_w - 1, card_h - 1), radius=28, fill=255)
+            cx = (w - card_w) // 2
+            cy = int(h * 0.16) if h > w else int((h - card_h) * 0.42)
+            base.paste(card_im, (cx, cy), mask)
+            ImageDraw.Draw(base).rounded_rectangle(
+                (cx - 2, cy - 2, cx + card_w + 2, cy + card_h + 2),
+                radius=30,
+                outline=(212, 175, 55, 225),
+                width=4,
+            )
+        else:
+            # Style 2: Soft feathered spotlight cutout on deep divine warm-slate canvas
+            bg = Image.new("RGBA", (w, h), (14, 18, 24, 255))
+            glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            gd = ImageDraw.Draw(glow)
+            rad = int(min(w, h) * 0.44)
+            gd.ellipse((w // 2 - rad, int(h * 0.44) - rad, w // 2 + rad, int(h * 0.44) + rad), fill=(212, 175, 55, 55))
+            glow = glow.filter(ImageFilter.GaussianBlur(radius=42))
+            base = Image.alpha_composite(bg, glow)
+            # Feathered soft-edge product showcase
+            box_w = int(w * (0.82 if h > w else 0.62))
+            box_h = int(h * (0.50 if h > w else 0.72))
+            prod = _fit_cover(raw_im, (box_w, box_h)).convert("RGBA")
+            fmask = Image.new("L", (box_w, box_h), 0)
+            ImageDraw.Draw(fmask).rounded_rectangle((18, 18, box_w - 19, box_h - 19), radius=48, fill=255)
+            fmask = fmask.filter(ImageFilter.GaussianBlur(radius=14))
+            px = (w - box_w) // 2
+            py = int(h * 0.14) if h > w else int((h - box_h) * 0.40)
+            base.paste(prod, (px, py), fmask)
+
+        # Subtle bottom scrim for crisp Hindi subtitles
+        scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(scrim)
+        start_y = int(h * 0.68)
+        for y in range(start_y, h):
+            a = int(175 * ((y - start_y) / max(1, h - start_y)))
+            sd.line((0, y, w, y), fill=(8, 10, 14, a))
+        out = Image.alpha_composite(base, scrim).convert("RGB")
+        out.save(out_path, quality=94)
+        return True
+    except Exception:
+        return False
+
+
 def generate_visuals(
     scenes: List[Dict[str, Any]],
     images_dir: Path,
@@ -466,6 +531,7 @@ def generate_visuals(
     topic_hint: str = "",
     progress_cb: Optional[Callable[[int, int], None]] = None,
     shuffle_seed: int = 0,
+    cta_url: str = "",
 ) -> List[Path]:
     images_dir.mkdir(parents=True, exist_ok=True)
     res = VIDEO_FORMATS[format_key]["resolution"]
@@ -474,6 +540,21 @@ def generate_visuals(
     if library_picks and shuffle_seed:
         shift = shuffle_seed % len(library_picks)
         library_picks = library_picks[shift:] + library_picks[:shift]
+
+    # 0) Extract real product photos from the user's Landing Page URL if provided!
+    lp_photos: List[Path] = []
+    if not offline_mode and cta_url:
+        try:
+            from engine.topic_researcher import extract_landing_page_images
+
+            lp_dir = images_dir / "_lp_products"
+            existing_lp = sorted(lp_dir.glob("lp_product_*.png")) if lp_dir.exists() else []
+            lp_photos = existing_lp or extract_landing_page_images(cta_url, lp_dir, max_images=6)
+            if lp_photos and shuffle_seed:
+                sh = shuffle_seed % len(lp_photos)
+                lp_photos = lp_photos[sh:] + lp_photos[:sh]
+        except Exception:
+            lp_photos = []
 
     # Fetch / reuse real moving HD stock video clips (.mp4) as primary visual layer
     # Skip Mixkit scraping if Pexels API key is configured (avoids redundant slow downloads)
@@ -512,6 +593,15 @@ def generate_visuals(
             if progress_cb:
                 progress_cb(idx, len(scenes))
             continue
+
+        # 0B) Interleave real Landing Page product photos on alternating scenes (varied editorial frames, NO cheap circles!)
+        if lp_photos and (idx % 2 == 1 or not stock_clips):
+            lp_src = lp_photos[(idx // 2 + shuffle_seed) % len(lp_photos)]
+            if _prepare_varied_product_frame(lp_src, out_png, res, style_idx=idx + shuffle_seed):
+                paths.append(out_png)
+                if progress_cb:
+                    progress_cb(idx, len(scenes))
+                continue
 
         # 1) Moving HD stock video clip via Pexels API if configured
         if not offline_mode and cfg.pexels_api_key:

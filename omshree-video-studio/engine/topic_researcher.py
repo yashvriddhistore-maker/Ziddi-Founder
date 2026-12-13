@@ -9,9 +9,62 @@ from __future__ import annotations
 import html
 import json
 import re
-from typing import Any, Dict, Tuple
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+from urllib.parse import urljoin
 
 from config import AppConfig
+
+
+def extract_landing_page_images(url: str, out_dir: Path, max_images: int = 5) -> List[Path]:
+    """Download real high-res product images from the user's landing page URL (skipping tiny icons/logos)."""
+    u = (url or "").strip()
+    if not u or not (u.startswith("http://") or u.startswith("https://")):
+        return []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved: List[Path] = []
+    try:
+        import requests  # type: ignore
+        from PIL import Image
+
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        resp = requests.get(u, headers=headers, timeout=12)
+        if not resp.ok:
+            return []
+        raw = resp.text or ""
+        candidates: List[str] = []
+        # 1) Prioritize og:image & twitter:image (usually primary product photo!)
+        for m in re.finditer(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']', raw, flags=re.I):
+            candidates.append(urljoin(u, html.unescape(m.group(1).strip())))
+        # 2) Scan <img src="..."> and data-src="..."
+        for m in re.finditer(r'<img[^>]+(?:data-src|src)=["\']([^"\']+)["\']', raw, flags=re.I):
+            src = urljoin(u, html.unescape(m.group(1).strip()))
+            low = src.lower()
+            if any(skip in low for skip in ("logo", "icon", "favicon", "sprite", "avatar", "pixel", ".svg", "data:image")):
+                continue
+            candidates.append(src)
+
+        seen = set()
+        for img_url in candidates:
+            if img_url in seen or len(saved) >= max_images:
+                continue
+            seen.add(img_url)
+            try:
+                ir = requests.get(img_url, headers=headers, timeout=12)
+                if not ir.ok or len(ir.content) < 18_000:
+                    continue
+                im = Image.open(BytesIO(ir.content)).convert("RGB")
+                if min(im.size) < 320:
+                    continue
+                dst = out_dir / f"lp_product_{len(saved) + 1:02d}.png"
+                im.save(dst, quality=94)
+                saved.append(dst)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return saved
 
 
 def _fetch_landing_page_text(url: str) -> Tuple[bool, str, str]:
