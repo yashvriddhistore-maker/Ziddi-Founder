@@ -33,6 +33,7 @@ from engine.local_voice_clone import is_local_clone_available
 from engine.media_engine import generate_visuals, generate_voiceovers
 from engine.poster import post_approved_project, posting_readiness
 from engine.proofreader import run_proofread
+from engine.topic_researcher import research_topic_and_landing_page
 
 app = Flask(__name__, template_folder=str(Path(__file__).resolve().parent / "templates"))
 app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
@@ -591,6 +592,20 @@ def _project_work_dir(p: Dict[str, Any], cfg: AppConfig) -> tuple[Path, Path]:
 @app.route("/api/brand-bible", methods=["GET"])
 def api_brand_bible():
     return jsonify({"brand_bible": BRAND_BIBLE})
+
+
+@app.route("/api/research-topic", methods=["POST"])
+def api_research_topic():
+    """Step 0: Break down topic, find connected Devi/Devta & famous Granth, and read optional Landing Page URL."""
+    data = request.get_json(force=True, silent=True) or {}
+    topic = (data.get("topic") or "").strip()
+    cta_url = (data.get("cta_url") or "").strip()
+    language = (data.get("language") or "hi").strip()
+    if not topic:
+        return jsonify({"error": "Pehle koi Video Topic likhein (jaise 'Haldi Mala')."}), 400
+    cfg = _cfg()
+    result = research_topic_and_landing_page(topic, cta_url, language, cfg)
+    return jsonify({"research": result})
 
 
 @app.route("/api/storage/cleanup", methods=["POST"])

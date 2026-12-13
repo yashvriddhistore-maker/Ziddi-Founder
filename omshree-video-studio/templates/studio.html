@@ -427,9 +427,14 @@
               {% endif %}
             </select>
 
+            <div id="researchReviewBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#F0FDF4;border:1.5px solid #86EFAC;font-size:12px;color:#065F46">
+              <div style="font-weight:800;margin-bottom:4px">✨ SHREE Topic Breakdown (Check &amp; Edit fields above, then click OK)</div>
+              <div id="researchSummaryText" style="white-space:pre-wrap;line-height:1.45"></div>
+            </div>
+
             <div class="row">
-              <button class="btn btn-primary" id="btnCreatePlan" onclick="submitInitial(false)">✨ Generate AIDA Plan</button>
-              <button class="btn btn-emerald" id="btnCreateRender" onclick="submitInitial(true)">⚡ Plan + Render Video</button>
+              <button class="btn" id="btnResearchTopic" style="background:#EFF6FF;border-color:#93C5FD;color:#1E40AF;font-weight:700" onclick="runShreeResearch()">🔍 1. SHREE Auto-Research</button>
+              <button class="btn btn-primary" id="btnCreatePlan" onclick="submitInitial(false)">✅ 2. OK — Plan Script (Gate 1)</button>
             </div>
           </div>
 
@@ -1444,6 +1449,41 @@ async function uploadPart2Visual(sceneId, inputEl) {
   if (!r.ok) return toast("Visual upload failed");
   toast(`✅ Scene ${sceneId} visual locked!`);
   runPart2Visuals(false);
+}
+
+async function runShreeResearch() {
+  const topic = (document.getElementById("inTopic")?.value || "").trim();
+  const cta_url = (document.getElementById("inCta")?.value || "").trim();
+  const language = document.getElementById("inLang")?.value || "hi";
+  if (!topic) {
+    document.getElementById("inTopic")?.focus();
+    return toast("✏️ Pehle Video Topic likhein (jaise 'Haldi Mala')!");
+  }
+  const btn = document.getElementById("btnResearchTopic");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ SHREE Researching..."; }
+  try {
+    const r = await fetch("/api/research-topic", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ topic, cta_url, language }),
+    });
+    const d = await r.json();
+    if (!r.ok) return toast(d.error || "Research failed");
+    const res = d.research || {};
+    if (res.refined_topic) document.getElementById("inTopic").value = res.refined_topic;
+    if (res.item_focus) document.getElementById("inItem").value = res.item_focus;
+    if (res.origin_context) document.getElementById("inOrigin").value = res.origin_context;
+    if (res.shastra_granth_ref) document.getElementById("inGranth").value = res.shastra_granth_ref;
+    const box = document.getElementById("researchReviewBox");
+    const txt = document.getElementById("researchSummaryText");
+    if (box && txt) {
+      txt.textContent = res.breakdown_notes || `Devi/Devta: ${res.connected_deity}\nGranth: ${res.shastra_granth_ref}`;
+      box.style.display = "block";
+    }
+    toast("✨ SHREE ne Devi/Devta, Granth & Context auto-fill kar diye! Check karke OK dabaiye.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "🔍 1. SHREE Auto-Research"; }
+  }
 }
 
 async function runStorageCleanup(mode) {
