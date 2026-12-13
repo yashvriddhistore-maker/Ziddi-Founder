@@ -593,6 +593,54 @@ def api_brand_bible():
     return jsonify({"brand_bible": BRAND_BIBLE})
 
 
+@app.route("/api/storage/cleanup", methods=["POST"])
+def api_storage_cleanup():
+    """Safely delete old/unapproved or all video projects + free their disk files."""
+    import shutil
+
+    cfg = _cfg()
+    data = request.get_json(force=True, silent=True) or {}
+    mode = (data.get("mode") or "unapproved").strip().lower()
+    if mode not in ("unapproved", "all"):
+        return jsonify({"error": "Invalid cleanup mode"}), 400
+
+    projs = db.list_projects()
+    deleted_ids: List[int] = []
+    freed_bytes = 0
+
+    def _dir_size(path: Path) -> int:
+        if not path.exists():
+            return 0
+        return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+    for p in projs:
+        st = (p.get("status") or "").strip()
+        if mode == "unapproved" and st in ("Approved", "Posted"):
+            continue
+        out_str = (p.get("out_dir") or "").strip()
+        if out_str:
+            out_p = Path(out_str)
+            if out_p.exists():
+                freed_bytes += _dir_size(out_p)
+                shutil.rmtree(out_p, ignore_errors=True)
+        db.delete_project(int(p["id"]))
+        deleted_ids.append(int(p["id"]))
+
+    # When clearing all, also remove any orphan proj_* folders in outputs_dir
+    if mode == "all" and cfg.outputs_dir.exists():
+        for child in cfg.outputs_dir.iterdir():
+            if child.is_dir() and child.name.startswith("proj_"):
+                freed_bytes += _dir_size(child)
+                shutil.rmtree(child, ignore_errors=True)
+
+    return jsonify({
+        "ok": True,
+        "mode": mode,
+        "deleted_count": len(deleted_ids),
+        "freed_mb": round(freed_bytes / (1024 * 1024), 2),
+    })
+
+
 @app.route("/api/projects/<int:pid>/gates", methods=["POST"])
 def api_set_gate(pid: int):
     """Strict 3-Human-Gate controller: script -> audio -> visuals."""

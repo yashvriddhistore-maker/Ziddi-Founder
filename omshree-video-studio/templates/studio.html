@@ -618,6 +618,16 @@
             </tbody>
           </table>
         </div>
+        <details style="margin-top:14px;padding-top:10px;border-top:1px dashed var(--border)">
+          <summary style="cursor:pointer;font-size:12px;color:var(--muted);user-select:none">⚙️ Storage &amp; Old Video Cleanup (Hidden for safety)</summary>
+          <div style="margin-top:10px;padding:10px;border-radius:10px;background:#FFF1F2;border:1px solid #FECDD3;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <span style="font-size:12px;color:#881337">Purani draft / unapproved videos aur unki disk files permanently delete karke space free karein.</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn" style="padding:6px 10px;font-size:12px;border-color:#FDA4AF;color:#9F1239" onclick="runStorageCleanup('unapproved')">🧹 Delete Unapproved / Draft Videos</button>
+              <button class="btn btn-rose" style="padding:6px 10px;font-size:12px" onclick="runStorageCleanup('all')">🗑️ Delete ALL Videos &amp; Free Disk</button>
+            </div>
+          </div>
+        </details>
       </section>
 
       <!-- 4. SORTED 9-STAGE PIPELINE INSPECTOR & EDITOR -->
@@ -1432,6 +1442,27 @@ async function uploadPart2Visual(sceneId, inputEl) {
   if (!r.ok) return toast("Visual upload failed");
   toast(`✅ Scene ${sceneId} visual locked!`);
   runPart2Visuals(false);
+}
+
+async function runStorageCleanup(mode) {
+  const token = mode === "all" ? "DELETE ALL" : "DELETE";
+  const promptMsg = mode === "all"
+    ? "⚠️ Saari videos aur unki disk files permanently delete ho jayengi! Confirm karne ke liye type karein: DELETE ALL"
+    : "🧹 Saari Unapproved / Draft videos aur unki disk files delete hongi (Approved videos safe rahengi). Confirm karne ke liye type karein: DELETE";
+  const typed = window.prompt(promptMsg);
+  if (!typed || typed.trim().toUpperCase() !== token) {
+    return toast("Cleanup cancelled.");
+  }
+  const r = await fetch("/api/storage/cleanup", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ mode }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Cleanup failed");
+  state.selectedId = null;
+  toast(`🧹 ${d.deleted_count} video(s) deleted · ${d.freed_mb} MB freed!`);
+  await loadAll(true);
 }
 
 async function runPart3Assemble(quality = "preview") {
